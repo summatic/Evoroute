@@ -1,0 +1,104 @@
+version: 1
+# 문자열은 오류 진단에서 찾는다. 배열은 같은 진단에 모든 문자열이 필요하다.
+# 숫자만 있는 문자열은 독립된 상태 코드, sign_in_warning은 줄 첫 문구로 비교한다.
+# 한도 판정과 스코프 분리(quotaScope):
+#   - classify()는 sign_in과 limit 목록만 사용해 한도 여부(hint="limit")를 판정한다(오탐 방지).
+#   - hint="limit" 확정 후 classifyQuotaScope()가 적용 범위를 정한다:
+#       1) 명시적 계정/플랜/세션 문구(limit_account)가 있으면 계정 전체 쿨다운((agent, '*'))
+#       2) 그 외 모델 전용 문구(limit_model, 인접어 구문)가 있으면 모델 전용 쿨다운((agent, model))
+#       3) 구분 불가(예: 일반 429·weekly limit 등) 시 안전 기본값: account((agent, '*'))로 쿨다운해 소진 계정을 반복 호출하지 않는다.
+common:
+  sign_in:
+    - waiting for authentication
+    - not logged in
+    - please run /login
+    - authentication required
+    - authentication failed
+    - sign in to continue
+  limit:
+    - usage limit
+    - rate limit
+    - rate_limit
+    - quota exceeded
+    - too many requests
+    - '429'
+  limit_account:
+    - account limit
+    - account quota
+    - subscription limit
+    - plan limit
+    - billing limit
+    - credit exhausted
+    - organization limit
+    - session limit
+  limit_model:
+    - model rate limit
+    - model rate_limit
+    - model quota
+    - model overloaded
+    - model capacity
+    - overloaded_error
+    - per-model limit
+    - per-model quota
+claude:
+  cli_version_tested: null
+  sign_in:
+    - [invalid api key, run /login]
+    - [invalid api key, use /login]
+  sign_in_warning:
+    - 'Warning: this sign-in ends between '
+  limit:
+    - overloaded_error
+  limit_account:
+    - 5-hour limit
+    - five-hour limit
+    - five_hour
+    - claude usage limit
+  limit_model:
+    - opus limit
+    - opus quota
+    - opus usage limit
+    - opus weekly limit
+    - opus rate limit
+    - opus overloaded
+    - opus is overloaded
+    - sonnet limit
+    - sonnet quota
+    - sonnet usage limit
+    - sonnet weekly limit
+    - sonnet rate limit
+    - sonnet overloaded
+    - haiku limit
+    - haiku quota
+    - haiku rate limit
+codex:
+  cli_version_tested: null
+  sign_in:
+    - [refresh token, already used]
+    - [refresh token, expired]
+    - ['401', codex login]
+    - [unauthorized, codex login]
+  limit_account:
+    - [usage limit, plus]
+    - [usage limit, pro]
+    - chatgpt usage limit
+  limit_model:
+    - o3 limit
+    - o3 quota
+    - o3 rate limit
+    - gpt-5 limit
+    - gpt-5 quota
+    - gpt-5 rate limit
+agy:
+  cli_version_tested: null
+  sign_in_wait:
+    - 'waiting for authentication (timeout '
+  limit:
+    - resource_exhausted
+  limit_model:
+    - model exhausted
+    - gemini quota
+    - gemini limit
+    - gemini rate limit
+    - [resource_exhausted, gemini]
+    - [resource_exhausted, model]

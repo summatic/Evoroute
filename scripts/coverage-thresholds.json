@@ -1,0 +1,13 @@
+{
+  "description": "scripts/test-coverage.mjs의 하한·목표. minimum은 기본 모드(in-process, dist/src 주 분모) 전체 실행에만 비교한다. 최초 하한은 반복 관측 최솟값을 정수로 내림하고 1%p를 뺀 값이다. targets는 보고용 목표이며 비교하지 않는다. core는 실행권·승인·선점 핵심 모듈로, 모듈별 하한은 분모가 안정된 뒤 켠다. CI는 운영자가 기준선을 확인하기 전까지 이 하한을 보고만 한다.",
+  "minimum": { "lines": 92, "functions": 91, "branches": 81 },
+  "baseline": {
+    "measured": "2026-12-12, in-process, 전체 498개 테스트, 4회(Node v25.8.0 2회, Node v22.24.0 2회)",
+    "observedMinimum": { "lines": 93.37, "functions": 92.54, "branches": 82.02 }
+  },
+  "targets": {
+    "global": { "lines": 80, "functions": 80, "branches": 70 },
+    "core": { "lines": 90, "branches": 80 }
+  },
+  "core": ["src/proc.ts", "src/limits.ts", "src/interactions/store.ts", "src/ops/scheduler.ts"]
+}

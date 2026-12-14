@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*
+# 런타임 데이터(기본 위치는 ~/evoroute 이지만 테스트·개발용 로컬 홈도 제외)
+.evoroute/
+spike-out/
+# 브라우저 확인 도구(Playwright MCP) 출력: 스냅샷·스크린샷
+.playwright-mcp/

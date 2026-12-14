@@ -1,0 +1,31 @@
+{
+  "name": "evoroute",
+  "version": "0.1.0",
+  "description": "단일 머신용 에이전트 하네스: CLI 에이전트를 tmux로 감싸 실행하고 모든 미션을 SQLite에 누적한다",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "evoroute": "dist/src/cli.js"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit",
+    "pretest": "node scripts/reap-test-resources.mjs",
+    "test": "npm run build && node --test --test-concurrency=1 \"dist/test/*.test.js\"",
+    "test:coverage": "node scripts/test-coverage.mjs",
+    "eval:ops": "npm run build && node dist/eval/ops-eval.js",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "@slack/socket-mode": "^3.2.0",
+    "@slack/web-api": "^8.6.0",
+    "yaml": "^2.9.1"
+  }
+}

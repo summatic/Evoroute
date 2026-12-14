@@ -1,0 +1,120 @@
+# 격리 clone 워크스페이스 저장소 수정·검증 워크플로우 (analyze → fix → verify)
+# 등록: evoroute workflow add workflows/repo-fix.yaml
+# 실행: evoroute run repo-fix repo_path=/path/to/repo task="특정 버그 수정" verify_cmd="npm test"
+id: repo-fix
+version: 1
+description: 대상 저장소의 격리된 clone 워크스페이스에서 문제를 분석·수정하고 테스트로 검증한다
+inputs:
+  repo_path:
+    type: path
+    required: true
+    description: 수정할 Git 저장소 루트 경로
+  task:
+    type: string
+    required: true
+    description: 해결할 버그나 구현 요구사항
+  verify_cmd:
+    type: string
+    required: false
+    default: ""
+    description: 수정 후 실행할 테스트·검증 명령 (비우면 저장소 설정에서 자동 탐지)
+defaults:
+  timeout_minutes: 20
+  retry:
+    max_attempts: 3
+    same_agent_retries: 1
+steps:
+  - id: analyze
+    kind: research
+    workspace: clone
+    permission_profile: read-only
+    route:
+      capability: [read_code]
+    prompt: |
+      당신은 시니어 소프트웨어 엔지니어다. 이 단계에서는 파일을 수정하지 말고 분석만 수행하라.
+      저장소: {{inputs.repo_path}}
+      작업 요구사항: {{inputs.task}}
+      지정 검증 명령(선택): {{inputs.verify_cmd}}
+
+      관련 코드를 읽고 다음을 정리하라:
+      1. 근본 원인 또는 변경이 필요한 지점 (파일 경로·심볼 명시)
+      2. 최소 범위 수정 계획과 부작용·경계 조건
+      3. 추가·보강할 테스트와 실행할 검증 명령
+    verify:
+      - type: output_nonempty
+
+  - id: fix
+    kind: change
+    depends_on: [analyze]
+    workspace: clone
+    permission_profile: workspace-write
+    route:
+      capability: [read_code, edit_code, run_tests]
+    prompt: |
+      당신은 격리된 clone 워크스페이스에서 코드를 수정하는 엔지니어다.
+      작업 요구사항: {{inputs.task}}
+      지정 검증 명령(선택): {{inputs.verify_cmd}}
+      분석 결과:
+      {{steps.analyze.output}}
+
+      규칙:
+      1. 분석 결과를 바탕으로 요구사항에 필요한 최소 범위만 정확히 수정하라.
+      2. 변경된 동작을 증명하는 테스트를 추가하거나 갱신하라.
+      3. 관련 테스트·타입검사를 실행해 수정 결과를 1차 확인하라.
+      4. 수정한 파일 목록과 핵심 변경 사유를 간결히 요약해 출력하라.
+    verify:
+      - type: output_nonempty
+      - type: diff_nonempty
+
+  - id: verify
+    kind: verify
+    depends_on: [analyze, fix]
+    workspace: clone
+    permission_profile: workspace-write
+    route:
+      capability: [read_code, run_tests]
+    prompt: |
+      당신은 독립 검증 엔지니어다. 수정 내용을 검토하고 실제 테스트 명령을 실행해 통과 여부를 판정하라.
+      작업 요구사항: {{inputs.task}}
+      지정 검증 명령(선택): {{inputs.verify_cmd}}
+      분석 결과: {{steps.analyze.output}}
+      수정 요약: {{steps.fix.output}}
+
+      규칙:
+      1. git diff로 변경 사항이 요구사항을 충족하고 불필요한 변경이 없는지 점검하라.
+      2. 지정 검증 명령({{inputs.verify_cmd}})이 있으면 실행하고, 비어 있으면 저장소의 표준 테스트/빌드 명령을 탐지해 실행하라.
+      3. 모든 검증을 마친 뒤 아래 JSON 객체 한 개만 출력하라. 다른 설명은 쓰지 마라.
+      {
+        "passed": true,
+        "commands_run": ["실행한 명령"],
+        "summary": "검증 결과 요약",
+        "remaining_risks": []
+      }
+    verify:
+      - type: output_nonempty
+      - type: output_schema
+        schema:
+          type: object
+          required: [passed, commands_run, summary, remaining_risks]
+          additionalProperties: false
+          properties:
+            passed:
+              type: boolean
+            commands_run:
+              type: array
+              minItems: 1
+              items:
+                type: string
+                minLength: 1
+            summary:
+              type: string
+              minLength: 1
+            remaining_risks:
+              type: array
+              items:
+                type: string
+      - type: expr
+        check: "output.passed == true"
+      - type: command
+        run: "git diff --check"
+        timeout_minutes: 2

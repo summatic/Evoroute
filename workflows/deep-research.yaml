@@ -1,0 +1,206 @@
+# 다각도 심층 리서치 워크플로우 (plan → investigate → critique → [gap_check] → report)
+# 등록: evoroute workflow add workflows/deep-research.yaml
+# 실행: evoroute run deep-research topic="주요 코딩 에이전트 하네스 내부 구조 비교" context="evoroute 설계 참고"
+id: deep-research
+version: 1
+description: 주제를 다관점으로 분해해 근거 중심으로 조사·교차 검증하고 의사결정용 리포트를 작성한다
+inputs:
+  topic:
+    type: string
+    required: true
+    description: 조사할 주제 또는 비교 대상
+  context:
+    type: string
+    required: false
+    default: 일반 기술 의사결정
+    description: 이 리서치를 활용할 프로젝트·의사결정 맥락
+  focus:
+    type: string
+    required: false
+    default: 아키텍처, 트레이드오프, 실운영 리스크
+    description: 중점적으로 비교·검증할 관점
+defaults:
+  timeout_minutes: 15
+  retry:
+    max_attempts: 3
+    same_agent_retries: 1
+  permission_profile: read-only
+steps:
+  - id: plan
+    kind: research
+    workspace: scratch
+    prompt: |
+      당신은 기술 리서치 설계자다. 파일을 수정하거나 로컬 비밀·토큰 파일을 읽지 마라.
+      주제: {{inputs.topic}}
+      활용 맥락: {{inputs.context}}
+      중점 관점: {{inputs.focus}}
+
+      이 주제를 서로 겹치지 않고 누락 없는(MECE) 3~4개 조사 관점과 비교 대상 목록으로 분해하라.
+      출력은 반드시 아래 형식의 JSON 객체 한 개만 작성한다. 다른 설명은 쓰지 마라.
+      {
+        "targets": ["비교 대상 1", "비교 대상 2"],
+        "angles": [
+          {"id": "angle_1", "title": "관점 제목", "questions": ["핵심 질문 1", "핵심 질문 2"]}
+        ],
+        "comparison_dimensions": ["비교 축 1", "비교 축 2"]
+      }
+    verify:
+      - type: output_nonempty
+      - type: output_schema
+        schema:
+          type: object
+          required: [targets, angles, comparison_dimensions]
+          additionalProperties: false
+          properties:
+            targets:
+              type: array
+              minItems: 1
+              items:
+                type: string
+                minLength: 1
+            angles:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [id, title, questions]
+                additionalProperties: false
+                properties:
+                  id:
+                    type: string
+                    minLength: 1
+                  title:
+                    type: string
+                    minLength: 1
+                  questions:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: string
+                      minLength: 1
+            comparison_dimensions:
+              type: array
+              minItems: 1
+              items:
+                type: string
+                minLength: 1
+
+  - id: investigate
+    kind: research
+    depends_on: [plan]
+    workspace: scratch
+    prompt: |
+      당신은 근거 중심 기술 리서처다. 파일을 수정하거나 로컬 토큰·비밀 파일을 읽지 마라.
+      주제: {{inputs.topic}}
+      활용 맥락: {{inputs.context}}
+      중점 관점: {{inputs.focus}}
+      조사 계획:
+      {{steps.plan.output}}
+
+      규칙:
+      1. 1차 출처(공식 문서·소스 저장소·RFC·릴리스 노트)를 우선한다.
+      2. URL·버전·수치를 절대 지어내지 마라. 확인 불가 항목은 명시적으로 [미확인]으로 표시한다.
+      3. 기능 나열에 그치지 말고 내부 컴포넌트 구조, 데이터 흐름, 실운영 장애/보안 함정까지 조사한다.
+      4. 각 관점별로 [확인]/[보고]/[미확인] 태그와 출처(제목·URL·기준 시점)를 붙여 구조화된 노트를 출력한다.
+    verify:
+      - type: output_nonempty
+
+  - id: critique
+    kind: research
+    depends_on: [plan, investigate]
+    workspace: scratch
+    prompt: |
+      당신은 리서치 팩트체커 겸 아키텍처 비평가다. 파일을 수정하거나 로컬 비밀 파일을 읽지 마라.
+      주제: {{inputs.topic}}
+      활용 맥락: {{inputs.context}}
+      조사 계획: {{steps.plan.output}}
+      1차 조사 노트:
+      {{steps.investigate.output}}
+
+      아래를 점검해 JSON 객체 한 개만 출력하라. 다른 설명은 쓰지 마라.
+      1. 출처가 약하거나 과장된 주장, 시스템 간 상충 정보, 빠진 비교 축을 찾아라.
+      2. 활용 맥락({{inputs.context}}) 기준으로 Adopt(바로 도입) / Defer(보류) / Avoid(피할 것) 후보를 정리하라.
+      3. 의사결정에 중대한 사실 공백이 있으면 needs_gap_check=true, 없으면 false로 표시하라.
+      {
+        "gaps": ["공백 1"],
+        "contradictions": ["상충 1"],
+        "adopt": ["도입 항목"],
+        "defer": ["보류 항목"],
+        "avoid": ["피할 항목"],
+        "needs_gap_check": false
+      }
+    verify:
+      - type: output_nonempty
+      - type: output_schema
+        schema:
+          type: object
+          required: [gaps, contradictions, adopt, defer, avoid, needs_gap_check]
+          additionalProperties: false
+          properties:
+            gaps:
+              type: array
+              items:
+                type: string
+            contradictions:
+              type: array
+              items:
+                type: string
+            adopt:
+              type: array
+              items:
+                type: string
+            defer:
+              type: array
+              items:
+                type: string
+            avoid:
+              type: array
+              items:
+                type: string
+            needs_gap_check:
+              type: boolean
+
+  - id: gap_check
+    kind: research
+    depends_on: [plan, investigate, critique]
+    when: "steps.critique.output.needs_gap_check == true"
+    workspace: scratch
+    prompt: |
+      당신은 보강 조사 리서처다. 파일을 수정하거나 로컬 비밀 파일을 읽지 마라.
+      주제: {{inputs.topic}}
+      활용 맥락: {{inputs.context}}
+      교차 검증에서 지적된 공백과 상충:
+      {{steps.critique.output}}
+
+      지적된 gaps와 contradictions 항목만 집중적으로 재확인해 [확인]/[보고]/[미확인] 태그와 출처를 붙여 보강 노트를 작성하라.
+      확인할 수 없는 정보는 추측하지 말고 [미확인]으로 유지한다.
+    verify:
+      - type: output_nonempty
+
+  - id: report
+    kind: general
+    depends_on: [plan, investigate, critique, gap_check]
+    optional_inputs: [gap_check]
+    workspace: scratch
+    prompt: |
+      당신은 시니어 기술 리포트 편집자다. 한국어로 의사결정용 최종 리서치 리포트를 작성하라.
+      주제: {{inputs.topic}}
+      활용 맥락: {{inputs.context}}
+      중점 관점: {{inputs.focus}}
+      조사 계획: {{steps.plan.output}}
+      1차 조사 노트: {{steps.investigate.output}}
+      교차 검증 및 분류: {{steps.critique.output}}
+      보강 조사 노트(생략 여부={{steps.gap_check.skipped}}): {{steps.gap_check.output}}
+
+      아래 목차대로 간결하고 밀도 있게 Markdown 리포트를 출력한다:
+      1. 핵심 요약 (3~5개 불릿)
+      2. 한눈에 보는 비교 매트릭스 (미확인 셀은 '미확인' 명시)
+      3. 영역별 내부 구조·운영 메커니즘 심층 분석
+      4. 실운영 장애 패턴과 보안·격리 함정
+      5. 활용 맥락({{inputs.context}}) 기준 실행 제안 (Adopt / Defer / Avoid)
+      6. 상충 정보 및 미확인 공백
+      7. 검증된 출처 목록 (URL·출처 등급·시점)
+
+      절대 조사 노트에 없는 URL이나 수치를 만들어 넣지 마라.
+    verify:
+      - type: output_nonempty

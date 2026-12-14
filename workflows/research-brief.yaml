@@ -1,0 +1,56 @@
+# 빠른 2단계 조사 → 핵심 브리핑 요약 워크플로우
+# 등록: evoroute workflow add workflows/research-brief.yaml
+# 실행: evoroute run research-brief topic="SQLite WAL 체크포인트 동작" audience="백엔드 개발자"
+id: research-brief
+version: 1
+description: 주제를 빠르게 조사한 뒤 의사결정용 핵심 브리핑으로 요약한다
+inputs:
+  topic:
+    type: string
+    required: true
+    description: 빠르게 파악할 주제 또는 기술 질문
+  audience:
+    type: string
+    required: false
+    default: 개발자
+    description: 브리핑 대상 독자 또는 활용 맥락
+defaults:
+  timeout_minutes: 10
+  retry:
+    max_attempts: 2
+    same_agent_retries: 1
+  permission_profile: read-only
+steps:
+  - id: gather
+    kind: research
+    workspace: scratch
+    prompt: |
+      당신은 실무 중심 기술 리서처다. 파일을 수정하거나 로컬 비밀·토큰 파일을 읽지 마라.
+      주제: {{inputs.topic}}
+      대상 독자: {{inputs.audience}}
+
+      핵심 사실, 주요 장단점, 흔한 함정, 확인이 필요한 불확실성을 빠르게 정리하라.
+      확실하지 않은 버전·수치·URL은 절대 지어내지 말고 [미확인]으로 표기한다.
+    verify:
+      - type: output_nonempty
+
+  - id: brief
+    kind: general
+    depends_on: [gather]
+    workspace: scratch
+    prompt: |
+      당신은 시니어 기술 편집자다. 아래 조사 메모를 바탕으로 한국어 핵심 브리핑을 작성하라.
+      주제: {{inputs.topic}}
+      대상 독자: {{inputs.audience}}
+      조사 메모:
+      {{steps.gather.output}}
+
+      아래 형식으로 군더더기 없이 간결하게 출력한다:
+      - 한 줄 결론
+      - 핵심 포인트 (3~5개 불릿)
+      - 주의할 리스크 및 미확인 사항
+      - 추천 다음 행동 (1~3개)
+
+      조사 메모에 없는 URL이나 수치를 만들어 넣지 마라.
+    verify:
+      - type: output_nonempty

@@ -1,0 +1,49 @@
+# 3단계 예시: analyze → fix(조건부) → report
+# 파일을 읽거나 바꾸지 않는 무해한 프롬프트라 어떤 에이전트로도 돌릴 수 있다.
+#   evoroute workflow add workflows/example-3step.yaml
+#   evoroute run example-3step topic="SQLite WAL 모드" --agents agy
+id: example-3step
+version: 1
+description: 주제 하나를 짧게 설명하고, 자신 없으면 한 번 다듬고, 두 줄로 요약한다
+inputs:
+  topic: { type: string, required: true, description: 설명할 주제 }
+defaults:
+  timeout_minutes: 10
+  retry: { max_attempts: 3, same_agent_retries: 1 }
+  permission_profile: read-only
+steps:
+  - id: analyze
+    kind: research
+    prompt: |
+      파일을 읽거나 쓰지 말고, 도구도 쓰지 마라. 아는 내용만으로 답한다.
+      주제: {{inputs.topic}}
+      이 주제를 한 문장으로 설명하라.
+      답은 JSON 한 줄만 출력한다. 다른 글은 쓰지 않는다.
+      {"summary": "<한 문장 설명>", "needs_fix": <설명에 자신이 없으면 true, 아니면 false>}
+    verify:
+      - type: output_nonempty
+      - type: expr
+        check: "output.summary != null && output.needs_fix != null"
+
+  - id: fix
+    kind: general
+    depends_on: [analyze]
+    when: "steps.analyze.output.needs_fix == true"
+    prompt: |
+      파일을 읽거나 쓰지 말고, 도구도 쓰지 마라.
+      아래 한 문장 설명을 더 정확하게 한 문장으로 고쳐 써라. 고친 문장만 출력한다.
+      설명: {{steps.analyze.output.summary}}
+    verify:
+      - type: output_nonempty
+
+  - id: report
+    kind: general
+    depends_on: [analyze, fix]
+    optional_inputs: [fix]
+    prompt: |
+      파일을 읽거나 쓰지 말고, 도구도 쓰지 마라.
+      주제 "{{inputs.topic}}"에 대해 아래 내용을 바탕으로 두 줄 요약을 써라. 요약만 출력한다.
+      처음 설명: {{steps.analyze.output.summary}}
+      고친 설명(생략됐으면 비어 있음, 생략 여부 {{steps.fix.skipped}}): {{steps.fix.output}}
+    verify:
+      - type: output_nonempty
