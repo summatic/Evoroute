@@ -16,6 +16,7 @@ function makeFake(name: string, promptVia: "stdin" | "arg"): Adapter {
       // argv[0]을 node 절대 경로로 둬서 PATH와 상관없이 돈다.
       const argv = [process.execPath, SCRIPT];
       if (input.model) argv.push("--model", input.model);
+      if (input.effort) argv.push("--effort", input.effort);
       if (promptVia === "arg") argv.push("--prompt", input.promptText);
       return { argv, promptVia };
     },

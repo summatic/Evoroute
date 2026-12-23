@@ -57,6 +57,15 @@ describe("워크플로우 검사기", () => {
     assert.equal(r.def.steps[1]!.when?.clauses.length, 1);
   });
 
+  it("route.effort는 고정한 에이전트와 함께 영문 소문자로만 받는다", () => {
+    const step = (route: string) => `id: e\nversion: 1\nsteps: [{ id: a, prompt: x, route: { ${route} } }]`;
+    const r = check(step("agent: claude, effort: xhigh"));
+    assert.equal(r.ok && r.def.steps[0]!.effort, "xhigh");
+    for (const route of ["effort: high", "agent: claude, effort: '--x'", "agent: claude, effort: 3"]) {
+      assert.match(errorsOf(step(route)).join(), /route\.effort/);
+    }
+  });
+
   it("거부: DAG 순환은 경로를 보여 준다", () => {
     const errs = errorsOf(`
 id: loop

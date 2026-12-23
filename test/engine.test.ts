@@ -218,7 +218,7 @@ steps:
     assert.ok(escalation?.candidates.find((c) => c.agent === "fake")?.excluded.includes("failed_candidate"));
   });
 
-  it("route.agent 고정은 prefer·tier와 일시적 재라우팅보다 앞서고 model을 실행에 전달한다", async () => {
+  it("route.agent 고정은 prefer·tier와 일시적 재라우팅보다 앞서고 model·effort를 실행에 전달한다", async () => {
     const { runner } = ctx;
     register(runner, `
 id: pinned
@@ -226,7 +226,7 @@ version: 1
 steps:
   - id: a
     prompt: "LIMIT"
-    route: { agent: fake-arg, model: probe-model, prefer: [fake], tier: low }
+    route: { agent: fake-arg, model: probe-model, effort: high, prefer: [fake], tier: low }
     retry: { max_transient_reroutes: 1 }
 `);
     const { id, summary } = await run(engine, "pinned");
@@ -235,6 +235,11 @@ steps:
       ["fake-arg", "probe-model", "first"],
       ["fake-arg", "probe-model", "transient_reroute"],
     ]);
+    for (const a of attemptsOf(runner, id)) {
+      assert.equal(a.effort, "high");
+      const { argv } = JSON.parse(fs.readFileSync(runFile(String(a.run_dir), "spec"), "utf8")) as { argv: string[] };
+      assert.equal(argv[argv.indexOf("--effort") + 1], "high");
+    }
     const decisions = readRouteDecisions(runner.db, id);
     const selected = decisions.filter((d) => d.chosen_agent);
     assert.deepEqual(selected.map((d) => [d.id, d.chosen_agent, d.chosen_model, d.decided_by]),

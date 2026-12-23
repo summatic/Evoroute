@@ -7,7 +7,7 @@ import { processStart, reapGroup, sameProcessAlive, selfProcessStart } from "../
 import { appendEvent, type Db, tx } from "../db/db.js";
 import { nextAttemptId, nextMissionId } from "../ids.js";
 import { closeOpenInteractionsForTargetIn, createInteractionIn } from "../interactions/store.js";
-import { TARGET_MISSION_QUOTA } from "../interactions/types.js";
+import { TARGET_MISSION_QUOTA, type InteractionPayload } from "../interactions/types.js";
 import { parseInputRequest, pauseMissionForInputIn } from "./input.js";
 import { abortMission, admissionError, attemptsToday, effectiveLimits, endOpenMission, executionBlocker, type Limits, MINUTE_MS } from "../limits.js";
 import { candidateHealth } from "../runner/quota.js";
@@ -95,6 +95,7 @@ interface AttemptRowFull {
   seq: number;
   agent: string;
   model: string | null;
+  effort: string | null;
   reason: string;
   status: string;
   fail_class: string | null;
@@ -368,11 +369,20 @@ export class Engine {
 
   private renderPrompt(c: MissionCtx, d: StepDef, handoff: string | null): string {
     const base = renderTemplate(d.promptTemplate, { inputs: c.inputs, steps: this.views(c.id) }, Object.keys(c.wf.def.inputs), c.wf.def.steps.map((s) => s.id));
-    const answer = this.db.prepare(`SELECT answer_json FROM interactions WHERE target_kind='mission_input' AND target_id=?
-      AND status='answered' AND json_extract(payload_json,'$.meta.stepId')=? ORDER BY decided_at DESC LIMIT 1`)
-      .get(c.id, d.id) as { answer_json: string } | undefined;
-    const resumed = answer ? `\n\n사용자 입력 응답(JSON): ${sanitizeForPrompt(answer.answer_json, 4000)}\n` : "";
-    return `${base.trimEnd()}${resumed}${handoff ? `\n\n${handoff}` : ""}\n`;
+    return `${base.trimEnd()}${this.answeredQuestions(c.id, d.id)}${handoff ? `\n\n${handoff}` : ""}\n`;
+  }
+
+  /** 새 attempt는 앞 대화를 모르므로 이 단계가 물은 질문과 받은 답을 물은 순서대로 모두 적는다. */
+  private answeredQuestions(missionId: string, stepId: string): string {
+    const rows = this.db.prepare(`SELECT payload_json, answer_json FROM interactions WHERE target_kind='mission_input' AND target_id=?
+      AND status='answered' AND json_extract(payload_json,'$.meta.stepId')=? ORDER BY decided_at, id`)
+      .all(missionId, stepId) as { payload_json: string; answer_json: string }[];
+    return rows.map(({ payload_json, answer_json }) => {
+      const { title, text, options } = JSON.parse(payload_json) as InteractionPayload;
+      const { action } = JSON.parse(answer_json) as { action: string };
+      const question = { title, text, choice: options.find((o) => o.id === action)?.label ?? action };
+      return `\n\n앞서 한 질문(JSON): ${sanitizeForPrompt(JSON.stringify(question), 4000)}\n사용자 입력 응답(JSON): ${sanitizeForPrompt(answer_json, 4000)}\n`;
+    }).join("");
   }
 
   private firstPlannedCandidate(c: MissionCtx, d: StepDef): string {
@@ -721,10 +731,10 @@ export class Engine {
       appendEvent(this.db, { missionId, stepId: d.id, attemptId: id, type: "attempt.preparing", source: "engine", data: { agent, reason, seq } });
       this.db
         .prepare(
-          `INSERT INTO attempts (id, mission_id, step_id, seq, agent, model, reason, status, workspace, run_dir, handoff_md, route_decision_id)
-           VALUES (?,?,?,?,?,?,?,'preparing',?,?,?,?)`,
+          `INSERT INTO attempts (id, mission_id, step_id, seq, agent, model, effort, reason, status, workspace, run_dir, handoff_md, route_decision_id)
+           VALUES (?,?,?,?,?,?,?,?,'preparing',?,?,?,?)`,
         )
-        .run(id, missionId, d.id, seq, agent, model, reason, workspace, runDir, handoff, routeDecisionId);
+        .run(id, missionId, d.id, seq, agent, model, d.effort ?? null, reason, workspace, runDir, handoff, routeDecisionId);
       appendEvent(this.db, { missionId, stepId: d.id, attemptId: id, type: "step.running", source: "engine", data: { agent, reason, seq } });
       this.db
         .prepare(
@@ -789,6 +799,7 @@ export class Engine {
       attemptId,
       agent: a.agent,
       model: a.model ?? undefined,
+      effort: a.effort ?? undefined,
       promptText: this.renderPrompt(c, d, a.handoff_md),
       workspace: a.workspace,
       runDir: a.run_dir,

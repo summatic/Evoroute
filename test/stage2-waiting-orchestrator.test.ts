@@ -11,6 +11,7 @@ import { loadConfig } from "../src/config.js";
 import { claimNext, requestCancel, submitMission } from "../src/daemon/queue.js";
 import { openDb } from "../src/db/db.js";
 import { SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_VERSION } from "../src/db/schema.js";
+import { runFile } from "../src/runner/files.js";
 import { Engine } from "../src/engine/engine.js";
 import { parseInputRequest } from "../src/engine/input.js";
 import { decideInteraction } from "../src/interactions/decide.js";
@@ -124,6 +125,9 @@ describe("Stage 2", () => {
     const pausedAt = Date.now() - 120_000;
     const originalStart = pausedAt - 15_000;
     e.runner.db.prepare("UPDATE missions SET started_at=?,paused_at=? WHERE id=?").run(originalStart, pausedAt, a.missionId);
+    // 먼저 답한 질문이 하나 더 있는 경우
+    e.runner.db.prepare(`INSERT INTO interactions (id,kind,status,target_kind,target_id,payload_json,answer_json,generation,decided_at,created_at,updated_at)
+      SELECT 'ix_earlier',kind,'answered',target_kind,target_id,json_set(payload_json,'$.title','먼저 한 질문'),'{"action":"직접"}',generation,1,1,1 FROM interactions WHERE id=?`).run(ix.id);
     let woke = 0;
     const decided = decideInteraction(e.runner, { id: ix.id, action: "yes", decidedBy: "api", source: "api", wake: () => woke++ });
     assert.equal(decided.ok, true); assert.equal(woke, 1);
@@ -138,6 +142,9 @@ describe("Stage 2", () => {
     assert.ok(deadline > Date.now() + 40_000 && deadline < Date.now() + 50_000);
     assert.ok(reclaimed.started_at + 60_000 < Date.now(), "without paused_ms the mission would have timed out");
     assert.equal((await new Engine(e.runner).runMission(a.missionId)).status, "succeeded");
+    const last = e.runner.db.prepare("SELECT run_dir FROM attempts WHERE mission_id=? ORDER BY seq DESC LIMIT 1").get(a.missionId) as { run_dir: string };
+    const prompt = fs.readFileSync(runFile(last.run_dir, "prompt"), "utf8");
+    assert.match(prompt, /먼저 한 질문[\s\S]+"action":"직접"[\s\S]+앞서 한 질문\(JSON\)[\s\S]+"action":"yes"/);
     assert.equal(e.runner.db.prepare("SELECT count(*) AS n FROM events WHERE mission_id=? AND type='mission.started'").get(a.missionId)!.n, 1);
     assert.equal(getInteraction(e.runner.db, ix.id)?.answer?.action, "yes");
     // Contrast: same originalStart without paused_ms aborts on max_wall_minutes.
