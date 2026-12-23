@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { getAdapter } from "../adapters/index.js";
 import type { AgentAccounts, Config } from "../config.js";
+import { launched } from "../launcher.js";
 import { accountEnvironment } from "../runner/agent-env.js";
 import type { ParsedResult } from "../adapters/types.js";
 import type { OrchestratorInput, OrchestratorPlan } from "./types.js";
@@ -73,7 +74,7 @@ export async function cliDecide(agent: string, model: string | null, ctx: Orches
     const prompt = buildOrchestratorPrompt(ctx);
     const plan = adapter.build({ promptText: prompt, cwd: runDir, runDir, profile: "read-only", externalSandbox: cfg.externalSandbox, ...(model ? { model } : {}) });
     const raw = await new Promise<{ stdout: string; stderr: string; timedOut: boolean }>((resolve, reject) => {
-      const child = spawn(plan.argv[0]!, plan.argv.slice(1), { cwd: runDir, stdio: ["pipe", "pipe", "pipe"], shell: false,
+      const child = spawn(...launched(plan.argv[0]!, plan.argv.slice(1)), { cwd: runDir, stdio: ["pipe", "pipe", "pipe"], shell: false,
         env: cliEnvironment(cfg.accounts), detached: process.platform !== "win32" });
       let stdout = "", stderr = "";
       let timedOut = false;

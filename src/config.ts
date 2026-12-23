@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentLauncher } from "./launcher.js";
 import { LIMIT_KEYS, type Limits, loadLimits } from "./limits.js";
 import { parseCron } from "./ops/cron.js";
 import { SLACK_CHANNEL_ID, SLACK_USER_ID } from "./slack/policy.js";
@@ -623,6 +624,7 @@ export function loadConfig(processEnv: NodeJS.ProcessEnv = process.env): Config 
   const userHome = path.resolve(processEnv.HOME ?? os.homedir());
   const home = path.resolve(processEnv.EVOROUTE_HOME ?? path.join(userHome, "evoroute"));
   const slackEnabledOverride = processEnv.EVOROUTE_SLACK_ENABLED;
+  agentLauncher(processEnv); // 잘못된 값이면 에이전트를 띄울 때가 아니라 지금 멈춘다.
   // 설정 파일 위에 환경변수를 덮는다. Slack 실효 enabled(환경변수 우선)를 넘겨 비활성 시 파일 오류로 CLI가 멈추지 않게 한다.
   const env: NodeJS.ProcessEnv = { ...readConfigFile(home, slackEnabledOverride), ...processEnv };
   return {

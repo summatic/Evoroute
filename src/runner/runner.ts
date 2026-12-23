@@ -10,6 +10,7 @@ import type { Config } from "../config.js";
 import { appendEvent, type Db, tx } from "../db/db.js";
 import { nextAttemptId, nextMissionId } from "../ids.js";
 import { abortMission, admissionError, executionBlocker, type Limits, MINUTE_MS, missionWorkspaceOverLimit, type StopReason } from "../limits.js";
+import { launched } from "../launcher.js";
 import { Tmux } from "../tmux.js";
 import { agentEnvironment } from "./agent-env.js";
 import { type ConfigChange, discardConfigSnapshot, restoreConfig, snapshotConfig } from "./config-guard.js";
@@ -226,7 +227,8 @@ export class Runner {
     const resolved = exe ? resolveExecutable(exe) : null;
     const spec: WrapperSpec = {
       attemptId,
-      argv: [resolved ?? exe ?? "", ...rest],
+      // 실행 파일을 못 찾았으면 그대로 두어 래퍼가 127로 기록하게 한다.
+      argv: resolved ? launched(resolved, rest).flat() : [exe ?? "", ...rest],
       cwd: workspace,
       env: {
         ...agentEnvironment(this.cfg.userHome, this.cfg.accounts),

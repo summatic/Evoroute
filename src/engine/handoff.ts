@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { launched } from "../launcher.js";
 import { readText, runFile } from "../runner/files.js";
 import { isSensitive, maskCodes, redactBody, sanitizeForPrompt } from "../security/redact-ingress.js";
 import { BASE_GIT_CONFIG_OVERRIDES, buildGitEnv, validateLocalGitConfigList } from "./verify.js";
@@ -144,9 +145,10 @@ function runHardenedGitAsync(
   const timeout = opts.timeoutMs ?? GIT_TIMEOUT_MS;
   const maxBuffer = opts.maxBuffer ?? GIT_MAX_BUFFER;
   return new Promise((resolve) => {
+    const [cmd, argv] = launched("git", ["--no-optional-locks", ...args]);
     execFile(
-      "git",
-      ["--no-optional-locks", ...args],
+      cmd,
+      argv,
       { cwd, env, encoding: "utf8", timeout, maxBuffer },
       (err, stdout, stderr) => {
         if (!err) {
