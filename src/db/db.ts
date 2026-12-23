@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_VERSION } from "./schema.js";
+import { SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_VERSION } from "./schema.js";
 
 export type Db = DatabaseSync;
 
@@ -180,6 +180,7 @@ function migrate(db: Db): void {
       if (cur < 10) db.exec(SCHEMA_V10);
       if (cur < 11) db.exec(SCHEMA_V11);
       if (cur < 12) db.exec(SCHEMA_V12);
+      if (cur < 13) db.exec(SCHEMA_V13);
       const broken = db.prepare("PRAGMA foreign_key_check").all();
       if (broken.length > 0) throw new Error(`스키마 이전 후 외래 키 위반 ${broken.length}건`);
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

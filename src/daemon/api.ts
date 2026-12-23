@@ -11,7 +11,7 @@ import { tokenMatches } from "./auth.js";
 import { type FileIdent, LogFollower, logFrame } from "./log-tail.js";
 import { type SubmitRequest } from "./queue.js";
 import {
-  ackSmsOutbox, claimSmsOutbox, getMission, ingestSms, InteractionInputError, listInteractions, listMissions, listWorkflowDefs, parseIngestBody, QueryError, queueStats, requestCancel, sanitizeInteractionForApi, SmsInputError, startSmsSend, submitMission,
+  ackSmsOutbox, claimSmsOutbox, getMission, ingestSms, InteractionInputError, listInteractions, listMissions, listWorkflowDefs, parseIngestBody, QueryError, queueStats, requestCancel, setHold, sanitizeInteractionForApi, SmsInputError, startSmsSend, submitMission,
 } from "./service.js";
 import { agentHealth, agentStats, attemptLogTail, getAttempt, getWorkflowDef, listAlerts, listRouteDecisions, listSchedules, listSessions, listSmsMessages, rerunMission } from "./views.js";
 import { WebAuth, type WebSession } from "./web-auth.js";
@@ -175,6 +175,7 @@ export class ApiServer {
       throw new HttpError(405, "method_not_allowed", "GET 또는 POST만 받습니다");
     }
     if ((r = m(/^\/api\/missions\/([^/]+)\/cancel$/))) { const id = decodeId(r[1]!); return this.only(method, "POST", () => this.cancel(req, res, id)); }
+    if ((r = m(/^\/api\/missions\/([^/]+)\/(hold|release)$/))) { const id = decodeId(r[1]!); const held = r[2] === "hold"; return this.only(method, "POST", () => this.hold(req, res, id, held)); }
     if ((r = m(/^\/api\/missions\/([^/]+)\/rerun$/))) { const id = decodeId(r[1]!); return this.only(method, "POST", () => this.rerun(req, res, id)); }
     if ((r = m(/^\/api\/missions\/([^/]+)$/))) { const id = decodeId(r[1]!); return this.only(method, "GET", () => this.mission(res, id)); }
     if ((r = m(/^\/api\/attempts\/([^/]+)\/log$/))) {
@@ -407,6 +408,14 @@ export class ApiServer {
       return;
     }
     send(res, r.code === "not_found" ? 404 : 409, { error: r.code, message: r.message, ...(r.status ? { status: r.status } : {}) });
+  }
+
+  private async hold(req: http.IncomingMessage, res: http.ServerResponse, id: string, held: boolean): Promise<void> {
+    await this.readJson(req);
+    const r = setHold(this.db, id, held, "web");
+    if (!r.ok) return send(res, r.code === "not_found" ? 404 : 409, { error: r.code, message: r.message, ...(r.status ? { status: r.status } : {}) });
+    if (!held) this.o.onSubmitted?.();
+    send(res, 200, { id: r.missionId, status: r.status, held: r.held });
   }
 
   private async rerun(req: http.IncomingMessage, res: http.ServerResponse, id: string): Promise<void> {

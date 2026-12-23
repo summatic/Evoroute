@@ -118,7 +118,7 @@ describe("c1: DB v9 reminders(schedules와 물리 분리)·1분 틱 발송·스�
     t.after(() => db.close());
 
     assert.equal((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 12);
+    assert.equal(SCHEMA_VERSION, 13);
     assert.equal((db.prepare("SELECT name FROM schedules WHERE id='sc_v8'").get() as { name: string }).name, "기존 스케줄");
     assert.equal((db.prepare("SELECT status FROM orchestrator_calls WHERE id='oc_v8'").get() as { status: string }).status, "succeeded");
     assert.equal((db.prepare("SELECT count(*) AS n FROM thread_contexts").get() as { n: number }).n, 1);

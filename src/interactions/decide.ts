@@ -319,8 +319,8 @@ function runSideEffectIn(
     appendEvent(runner.db, { missionId, stepId, type: "step.input_ready", source: eventSourceOf(req.source), data: { interactionId: interaction.id, action: req.action }, at: now });
     runner.db.prepare("UPDATE step_runs SET status='ready' WHERE mission_id=? AND step_id=?").run(missionId, stepId);
     appendEvent(runner.db, { missionId, type: "mission.input_ready", source: eventSourceOf(req.source), data: { interactionId: interaction.id }, at: now });
-    runner.db.prepare(`UPDATE missions SET status='queued', paused_ms=paused_ms+max(0,?-paused_at), paused_at=NULL
-      WHERE id=? AND status='waiting_input'`).run(now, missionId);
+    runner.db.prepare(`UPDATE missions SET status='queued', paused_ms=paused_ms+max(0,?-paused_at),
+      paused_at=CASE WHEN held_at IS NULL THEN NULL ELSE ? END WHERE id=? AND status='waiting_input'`).run(now, now, missionId);
     return { ok: true, note: "입력 응답을 받았습니다. 미션을 재개합니다", data: { missionId, stepId } };
   }
   if (interaction.target_kind === TARGET_REMINDER) {

@@ -2,7 +2,7 @@
  * SQLite 스키마. 설계 v1.1 7장을 그대로 옮겼다.
  * 바꿀 때는 SCHEMA_VERSION을 올리고 migrate()에 단계를 추가한다.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 const AGENT_STATS_VIEW = `
 CREATE VIEW agent_stats AS
@@ -731,4 +731,9 @@ CREATE TABLE user_schedules (
   updated_at INTEGER NOT NULL
 );
 ALTER TABLE schedules ADD COLUMN run_at INTEGER;
+`;
+
+/** v13: 일시정지. held_at이 있는 미션은 새 단계를 시작하지 않고, 도는 단계가 끝나면 queued로 돌아가 풀릴 때까지 기다린다. */
+export const SCHEMA_V13 = `
+ALTER TABLE missions ADD COLUMN held_at INTEGER;
 `;
