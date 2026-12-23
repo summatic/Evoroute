@@ -4,6 +4,8 @@ import type { AgentAccounts } from "../config.js";
 export function agentEnvironment(home: string, accounts: AgentAccounts = {}): Record<string, string> {
   return {
     HOME: home,
+    // macOS의 Claude Code는 USER가 없으면 키체인에 저장한 로그인을 찾지 못한다.
+    ...(process.env.USER ? { USER: process.env.USER } : {}),
     PATH: process.env.PATH ?? "/usr/bin:/bin",
     LANG: process.env.LANG && /utf-?8/i.test(process.env.LANG) ? process.env.LANG : "en_US.UTF-8",
     ...accountEnvironment(accounts),
