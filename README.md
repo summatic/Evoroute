@@ -127,6 +127,7 @@ evoroute cancel m_20261207_0003
 | `accounts.codex_home` | `EVOROUTE_CODEX_HOME` | 에이전트에 `CODEX_HOME`으로 넘깁니다. 설정 변조 검사도 이 폴더의 `config.toml`·`hooks.json`을 봅니다 |
 | `keychain_prefix`(기본 `evoroute`) | `EVOROUTE_KEYCHAIN_PREFIX` | 키체인 서비스 이름의 앞부분입니다. `<앞부분>-slack`, `<앞부분>-google`, `<앞부분>-groq`를 읽습니다 |
 | 없음 | `EVOROUTE_EXTERNAL_SANDBOX=1` | evoroute 전체를 이미 `sandbox-exec` 등으로 감싸 실행할 때 켭니다 |
+| 없음 | `EVOROUTE_AGENT_LAUNCHER=/절대/경로` | 에이전트, 검증 명령, git을 `<실행 파일> <명령> <인자…>`로 띄웁니다. 실행 파일은 받은 명령을 더 좁은 샌드박스 안에서 `exec`해야 합니다. 데몬의 토큰·DB·포트를 에이전트에게 막을 때 씁니다. 에이전트는 `<EVOROUTE_HOME>/work`를 읽고 쓸 수 있어야 합니다 |
 
 - 셸에서 물려받은 `CLAUDE_CONFIG_DIR`·`CODEX_HOME`은 전과 같이 미션 실행에 쓰지 않습니다. Antigravity는 계정 폴더를 바꿀 수 없어 인스턴스가 같은 로그인을 씁니다.
 - `EVOROUTE_EXTERNAL_SANDBOX=1`이면 Codex를 `-s danger-full-access`로 실행합니다. macOS는 샌드박스 안에서 샌드박스를 또 켜지 못하기 때문입니다. 파일 제한은 바깥 샌드박스가 맡으며, **Codex의 `read-only`는 강제되지 않습니다**. Antigravity는 `permissions.allow` 규칙이 없는 셸 명령을 거부하고 끝냅니다(1.5.30, macOS에서 확인). Antigravity도 `enableTerminalSandbox`를 끄고 실행하며, `full`은 자체 샌드박스를 켜는 `auto` 대신 `accept-edits`로 실행합니다. 원본을 지켜야 하는 읽기 전용 작업에는 `claude`·`agy`를 쓰거나 `clone` 작업 폴더를 쓰세요. 이 값을 켜면 계정 폴더의 설정 파일을 변조 검사에서 뺍니다. 같은 폴더를 쓰는 대화형 CLI가 설정을 바꿀 수 있기 때문입니다. 바깥 샌드박스가 있는지는 감싸서 실행한 쪽만 알 수 있어 설정 파일로는 받지 않습니다.

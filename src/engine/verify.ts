@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import vm from "node:vm";
+import { launched } from "../launcher.js";
 import { digestOf, FailureCollector, signatureFromDigest } from "../signature.js";
 import { evalExpr, getPath, parseJsonOutput } from "../workflow/expr.js";
 import { JSON_SCHEMA_TYPES, type JsonSchema, type JsonSchemaTypeName, type VerifySpec } from "../workflow/types.js";
@@ -128,7 +129,8 @@ export function runCommand(cmd: string, cwd: string, timeoutMs: number, hooks: C
     const streams = [0, 1].map(() => ({ decoder: new StringDecoder("utf8"), collector: new FailureCollector() }));
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn("/bin/sh", ["-c", GATED, "evoroute-verify", cmd], {
+      const [exe, argv] = launched("/bin/sh", ["-c", GATED, "evoroute-verify", cmd]);
+      child = spawn(exe, argv, {
         cwd, stdio: ["pipe", "pipe", "pipe"], detached: true,
         env: hooks.home ? { ...process.env, HOME: hooks.home } : undefined,
       });
@@ -634,7 +636,8 @@ function isUnsafeRemoteUrl(url: string): boolean {
 
 function runGitSafe(cwd: string, env: NodeJS.ProcessEnv, args: string[]): { ok: true; stdout: string } | { ok: false; stderr: string } {
   try {
-    const stdout = execFileSync("git", args, {
+    const [cmd, argv] = launched("git", args);
+    const stdout = execFileSync(cmd, argv, {
       cwd,
       env,
       encoding: "utf8",

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { launched } from "../launcher.js";
 import type { WorkflowDef } from "../workflow/types.js";
 
 const gitEnv = Object.fromEntries(
@@ -13,13 +14,15 @@ gitEnv.GIT_ATTR_NOSYSTEM = "1";
 gitEnv.GIT_NO_REPLACE_OBJECTS = "1";
 
 function gitRaw(cwd: string, args: string[], input?: string | Buffer, index?: string): string {
-  return execFileSync("git", [
+  // 복제본의 .git/config는 에이전트가 고칠 수 있고 git이 실행할 프로그램도 적을 수 있다.
+  const [cmd, argv] = launched("git", [
     "-c", "core.hooksPath=/dev/null",
     "-c", "core.fsmonitor=false",
     "-c", "core.attributesFile=/dev/null",
     "-c", "protocol.file.allow=always",
     ...args,
-  ], {
+  ]);
+  return execFileSync(cmd, argv, {
     cwd, env: index ? { ...gitEnv, GIT_INDEX_FILE: index } : gitEnv, encoding: "utf8",
     input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024,
   });

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { agentLauncher } from "../launcher.js";
 import { type Adapter, type PermissionProfile, jsonLines } from "./types.js";
 import { loadPatterns } from "./patterns.js";
 
@@ -24,7 +25,8 @@ export const codex: Adapter = {
     const argv = [
       "codex", "exec",
       "--json",
-      "-o", lastMessageFile,
+      // 더 좁은 샌드박스 안에서는 실행 폴더에 쓸 수 없다. 같은 글이 JSONL의 마지막 agent_message에도 있다.
+      ...(agentLauncher() ? [] : ["-o", lastMessageFile]),
       "-C", input.cwd,
       "--skip-git-repo-check",
       ...(input.externalSandbox && input.profile !== "full" ? ["-s", "danger-full-access"] : PROFILE_ARGS[input.profile]),

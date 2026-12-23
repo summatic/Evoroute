@@ -5,8 +5,10 @@ import path from "node:path";
 import { getAdapter, REAL_AGENTS } from "./adapters/index.js";
 import type { Config } from "./config.js";
 import { openDb, tx } from "./db/db.js";
+import { launched } from "./launcher.js";
 import { agentEnvironment } from "./runner/agent-env.js";
 import { clearQuota, recordQuota } from "./runner/quota.js";
+import { resolveExecutable } from "./runner/runner.js";
 
 const PROMPT = "Reply with only the word ok. Do not use tools or inspect any files.";
 const OUTPUT_LIMIT = 256 * 1024;
@@ -68,11 +70,14 @@ async function probeAgent(agent: string, cfg: Config) {
   const env = agentEnvironment(cfg.userHome, cfg.accounts);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "evoroute-probe-"));
   try {
-    const ver = await runCommand([agent, ...adapter.versionArgs], cwd, env, 10_000);
+    // 대신 띄우는 실행 파일이 있으면 없는 CLI가 그 실행 파일의 실패로 보이므로 먼저 확인한다.
+    const missing = resolveExecutable(agent) === null;
+    const start = (argv: readonly string[]) => (missing ? argv : launched(argv[0]!, argv.slice(1)).flat());
+    const ver = await runCommand(start([agent, ...adapter.versionArgs]), cwd, env, 10_000);
     const versionLine = (ver.stdout || ver.stderr).trim().split(/\r?\n/, 1)[0]?.slice(0, 120);
     const version = ver.failure ? null : versionLine?.replace(/[\u0000-\u001f\u007f]/g, "") || null;
     const plan = adapter.build({ promptText: PROMPT, cwd, runDir: cwd, profile: "read-only", externalSandbox: cfg.externalSandbox });
-    const run = await runCommand(plan.argv, cwd, env, 30_000,
+    const run = await runCommand(start(plan.argv), cwd, env, 30_000,
       plan.promptVia === "stdin" ? PROMPT : undefined, adapter.isWaitingForSignIn);
     const parsed = adapter.parse(run.stdout, { stderr: run.stderr });
     const hint = run.failure === "sign_in" ? "sign_in" : parsed.ok === true ? undefined : parsed.hint;
