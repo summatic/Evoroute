@@ -141,7 +141,7 @@ evoroute cancel m_20261207_0003
 | `GET /api/workflows[?all=1]` | 읽기 | 등록된 워크플로우(기본은 최신 버전만)의 id·version·description·inputs·steps·error |
 | `GET /api/workflows/:id/:ver` | 읽기 | 위 항목 + YAML 원문 |
 | `GET /api/missions?status=&workflow=&source=&agent=&from=&to=&limit=&cursor=` | 읽기 | 최근 것부터 미션 목록, `next_cursor`. `agent`는 그 에이전트로 시도한 적이 있는 미션, `from`·`to`는 접수 시각(unix ms) |
-| `GET /api/missions/:id` | 읽기 | 미션 + 단계 + 단계별 attempt + attempt별 검증 + `route_decisions` |
+| `GET /api/missions/:id` | 읽기 | 미션(`workspace`는 clone 결과 폴더, 없으면 null) + 단계 + 단계별 attempt + attempt별 검증 + `route_decisions` |
 | `GET /api/attempts/:id` | 읽기 | 시도, 검증, 라우팅 결정, 산출물 목록, DB에 저장된 최종 출력과 diff 표시용 사본, 최근 이벤트 200개 |
 | `GET /api/attempts/:id/log?tail=500` | 읽기 | 터미널 로그 끝부분 `{size, start, text, unavailable}`. `text`는 파일의 `[start, size)` 바이트이고, `log.append`는 `size`부터 이어집니다. `log.append`와 같은 신원 검사(dev·inode·생성 시각)를 통과한 `term.log`만 읽습니다 |
 | `GET /api/sessions` | 읽기 | 수거 전 attempt(살아 있는 tmux 창): 미션·단계·에이전트·상태·마지막 활동·`tmux -L <소켓> attach -t <창>`·화면 끝부분 |
@@ -250,7 +250,7 @@ evoroute resume m_20261206_0002   # 엔진이 멈췄던 미션을 DB 상태에�
 | `copy` | 원본 폴더를 `work/<미션ID>/project`로 복사합니다. 복사에서 모든 깊이의 `.git`을 제외합니다. |
 | `shared_readonly` | 원본을 cwd로 쓰며 `read-only`를 적용합니다. 다른 프로필과 셸 `command` 검증은 등록할 때 거부합니다. |
 
-`clone`과 `copy`는 미션 안의 같은 `project`를 쓰므로 앞 단계의 변경을 이어받습니다. 두 모드가 한 정의에 있으면 Git 이력을 보존하기 위해 첫 격리 단계에서 clone을 준비합니다. clone은 원본의 커밋된 HEAD를 가져옵니다. 단계 종료 시 엔진은 clone의 Git 설정을 초기화하고 임시 인덱스에서 필터 없이 `evo: <미션ID> <단계ID>` 커밋을 만듭니다. 초기 격리에서 절대 링크와 폴더 밖 상대 링크를 제외하고 경로를 `workspace.symlink_excluded`에 기록합니다. 실행 상한으로 중단한 작업은 이전 커밋과 작업 파일을 그 폴더에 남깁니다. 종료 요약과 `show`의 `git fetch <clone경로> evo/<미션ID>`로 커밋을 가져올 수 있습니다.
+`clone`과 `copy`는 미션 안의 같은 `project`를 쓰므로 앞 단계의 변경을 이어받습니다. 다만 `max_parallel`이 2 이상일 때 함께 돌 수 있는 `clone` 단계는 `project`를 복제한 자기 폴더(`steps/<단계 번호>/project`)에서 일하고, 검증을 통과하면 커밋을 `project`에 합칩니다. 앞 단계가 남긴 커밋되지 않은 파일(ignore된 파일 등)은 그 복제본에 없습니다. 같은 곳을 다르게 고치면 늦게 끝난 단계가 `verify`로 실패하고 `project`는 바뀌지 않습니다. `copy`는 합칠 수 없어 `project`를 쓰는 단계와 함께 돌지 않습니다. 두 모드가 한 정의에 있으면 Git 이력을 보존하기 위해 첫 격리 단계에서 clone을 준비합니다. clone은 원본의 커밋된 HEAD를 가져옵니다. 단계 종료 시 엔진은 clone의 Git 설정을 초기화하고 임시 인덱스에서 필터 없이 `evo: <미션ID> <단계ID>` 커밋을 만듭니다. 초기 격리에서 절대 링크와 폴더 밖 상대 링크를 제외하고 경로를 `workspace.symlink_excluded`에 기록합니다. 실행 상한으로 중단한 작업은 이전 커밋과 작업 파일을 그 폴더에 남깁니다. 종료 요약과 `show`의 `git fetch <clone경로> evo/<미션ID>`로 커밋을 가져올 수 있습니다.
 
 저장된 v2 정의의 `worktree`는 새 미션을 시작할 때 `clone`으로 해석하며 `type: path` 입력이 필요합니다. 2단계에서 시작한 미션을 재개할 때는 그 미션의 기존 단계별 작업 폴더를 사용합니다.
 
@@ -274,7 +274,8 @@ agent 실행과 검증 수거 시 원본 YAML·`prompt_file`, 데이터 폴더�
 | `max_quota_wait_minutes`, `quota_cooldown_minutes` | 60분, 30분. `limited`를 받은 에이전트는 최신 재설정 시각까지 쉬거나 기본 쿨다운을 30→60→120분으로 늘립니다. 쿨다운 만료 뒤 실행 성공 또는 만료 후 5시간 경과 시 기본 간격으로 돌아갑니다. 후보가 돌아오면 대기 중이던 단계를 재개하며 대기가 상한에 닿으면 `aborted_limit`로 종료합니다. |
 | `max_missions_per_hour`, `max_attempts_per_day` | 최근 1시간 6건, 로컬 날짜 하루 60회. 상한에 도달하면 신규 미션을 거부합니다. 이미 접수된 미션도 일일 상한보다 많은 attempt를 만들 수 없습니다. |
 | `max_workspace_bytes`, `min_free_bytes` | 5 GiB, 10 GiB. 미션 소유 작업 폴더는 실행 중 30초 간격과 수거·검증 종료 시점에 잽니다. 상한을 넘으면 중단하며, 데이터 볼륨의 여유가 하한보다 작으면 신규 미션을 거부합니다. |
-| 동시 실행 | 데이터 DB 하나에서 attempt와 이어지는 검증을 포함해 한 건씩 실행합니다. 앞 실행을 수거하거나 고아 검증을 회수할 수 있으면 슬롯을 비웁니다. 대기가 계속되면 `mission.waiting_slot`과 CLI에 점유 미션·attempt ID가 표시되며 대기는 미션 경과 시간에 포함됩니다. |
+| `max_parallel` | 1. 미션 하나 안에서 함께 도는 단계 수입니다. 2 이상이면 서로 이어지지 않은 단계를 함께 시작합니다. 워크플로우는 설정보다 작은 값만 적용할 수 있습니다. 에이전트의 질문은 함께 돌던 단계가 끝난 뒤에 묻습니다. |
+| 동시 실행 | 데이터 DB 하나에서 미션 하나만 실행합니다. 미션 안에서는 `max_parallel`까지 attempt와 이어지는 검증을 함께 돌립니다. 앞 실행을 수거하거나 고아 검증을 회수할 수 있으면 슬롯을 비웁니다. 대기가 계속되면 `mission.waiting_slot`과 CLI에 점유 미션·attempt ID가 표시되며 대기는 미션 경과 시간에 포함됩니다. |
 
 워크플로우의 `run`과 `resume`이 실행 중 상한을 감시합니다. one-shot `--detach`는 CLI가 감시를 계속할 필요가 없는 경우에 사용합니다. `recover`는 멈췄던 attempt를 새로 시작하지 않고, 이미 기록된 중단 분류를 유지하며 결과를 수거합니다.
 

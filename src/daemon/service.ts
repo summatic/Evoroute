@@ -138,8 +138,9 @@ export function getMission(db: Db, id: string) {
   const byStep = new Map<string, Record<string, unknown>[]>();
   for (const a of attempts) byStep.set(String(a.step_id), [...(byStep.get(String(a.step_id)) ?? []), { ...a, verifications: byAttempt.get(String(a.id)) ?? [] }]);
   const { inputs_json, ...rest } = m;
+  const clone = db.prepare("SELECT json_extract(data_json,'$.workspace') AS workspace FROM events WHERE mission_id=? AND type='mission.clone_ready' LIMIT 1").get(id);
   return {
-    mission: { ...rest, inputs: JSON.parse(String(inputs_json)) as unknown, queue_position: queuePosition(db, id) },
+    mission: { ...rest, inputs: JSON.parse(String(inputs_json)) as unknown, queue_position: queuePosition(db, id), workspace: clone?.workspace ?? null },
     steps: steps.map((s) => ({ ...s, depends_on: JSON.parse(String(s.depends_on)) as unknown, attempts: byStep.get(String(s.step_id)) ?? [] })),
     route_decisions: readRouteDecisions(db, id),
   };

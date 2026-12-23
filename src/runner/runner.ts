@@ -648,6 +648,9 @@ export class Runner {
     processOk: boolean,
     r: { attemptId: string; failClass: string | null; failSignature: string | null; summary: string; now: number },
   ): void {
+    // 동시에 돌던 다른 단계가 미션을 끝냈으면 이 단계도 그때 닫혔다.
+    const open = this.db.prepare("SELECT 1 FROM step_runs WHERE mission_id=? AND step_id=? AND status='running'").get(a.mission_id, a.step_id);
+    if (!open) return;
     const next = processOk ? "verifying" : "retry_pending";
     appendEvent(this.db, {
       missionId: a.mission_id,

@@ -115,7 +115,7 @@ export interface WorkflowDef {
   version: number;
   description?: string;
   inputs: Record<string, InputSpec>;
-  limits: Partial<Limits> & { max_parallel?: number };
+  limits: Partial<Limits>;
   steps: StepDef[];
 }
 
