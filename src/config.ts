@@ -91,6 +91,8 @@ export interface ScheduleConfig {
   kind: ScheduleKind;
   cron: string | null;
   everyMinutes: number | null;
+  /** 한 번만 도는 시각(epoch ms) */
+  runAt: number | null;
   jitterSec: number;
   enabled: boolean;
   /** 출력이 이 글만이면 조용히 끝낸다(기본 NO_REPLY). 빈 문자열이면 null(침묵 규칙 끔) */
@@ -162,7 +164,7 @@ const CONFIG_KEYS = ["allow_full", "accounts", "keychain_prefix", "ladder", "orc
 const ACCOUNT_KEYS = [["claude_config_dir", "EVOROUTE_CLAUDE_CONFIG_DIR"], ["codex_home", "EVOROUTE_CODEX_HOME"]] as const;
 const SLACK_KEYS = ["enabled", "allowed_users", "allowed_channels"];
 const OPS_KEYS = ["enabled", "disk_min_gb", "alert_cooldown_minutes", "check_interval_seconds", "probe_recovery_minutes", "probe_daily_hour", "check_tailscale", "alert_channel"];
-const SCHEDULE_KEYS = ["id", "name", "kind", "cron", "every_minutes", "jitter_sec", "enabled", "silent_token", "command", "workflow", "inputs", "agents", "notify"];
+const SCHEDULE_KEYS = ["id", "name", "kind", "cron", "every_minutes", "run_at", "jitter_sec", "enabled", "silent_token", "command", "workflow", "inputs", "agents", "notify"];
 const SMS_KEYS = ["enabled", "contacts_file", "remind_after_minutes", "triage_workflow", "notify_channel", "bridge_poll_seconds"];
 export const MAX_SCHEDULES = 50;
 const SCHEDULE_ID = /^[A-Za-z0-9][\w-]{0,63}$/;
@@ -296,7 +298,7 @@ export function parseSchedulesConfig(value: unknown, where = "schedules"): Sched
     seen.add(o.id);
     const kind = o.kind;
     if (kind !== "script" && kind !== "workflow" && kind !== "briefing") throw new Error(`${w}.kind는 script, workflow, briefing 중 하나입니다`);
-    if ((o.cron === undefined) === (o.every_minutes === undefined)) throw new Error(`${w}: cron과 every_minutes 중 하나만 적습니다`);
+    if ([o.cron, o.every_minutes, o.run_at].filter((v) => v !== undefined).length !== 1) throw new Error(`${w}: cron, every_minutes, run_at 중 하나만 적습니다`);
     let cron: string | null = null;
     if (o.cron !== undefined) {
       if (typeof o.cron !== "string") throw new Error(`${w}.cron은 문자열입니다`);
@@ -307,6 +309,7 @@ export function parseSchedulesConfig(value: unknown, where = "schedules"): Sched
       }
     }
     const everyMinutes = o.every_minutes === undefined ? null : optInt(o, "every_minutes", w, 1, 10_080, 0);
+    const runAt = o.run_at === undefined ? null : optInt(o, "run_at", w, 1, 8_640_000_000_000_000, 0);
     const forKind: Record<ScheduleKind, string[]> = { script: ["command"], workflow: ["workflow", "inputs", "agents"], briefing: [] };
     const misplaced = ["command", "workflow", "inputs", "agents"].filter((k) => o[k] !== undefined && !forKind[kind].includes(k));
     if (misplaced.length) throw new Error(`${w}: ${misplaced.join(", ")}는 kind=${kind}에 쓰지 않습니다`);
@@ -347,6 +350,7 @@ export function parseSchedulesConfig(value: unknown, where = "schedules"): Sched
       kind,
       cron,
       everyMinutes,
+      runAt,
       jitterSec: optInt(o, "jitter_sec", w, 0, 3_600, 60),
       enabled: optBool(o, "enabled", w, true),
       silentToken,

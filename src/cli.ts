@@ -556,7 +556,8 @@ async function cmdSchedules(args: string[]): Promise<number> {
   try {
     // 조회 명령은 읽기 전용: DB schedules를 절대 덮어쓰지 않고 메모리에서만 현재 설정을 투영한다.
     const { projectSchedules } = await import("./ops/scheduler.js");
-    const rows = projectSchedules(runner.db, runner.cfg.schedules, Date.now());
+    const { allSchedules } = await import("./ops/user-schedules.js");
+    const rows = projectSchedules(runner.db, allSchedules(runner), Date.now());
     if (values.json) {
       console.log(JSON.stringify({ schedules: rows }, null, 2));
       return 0;
@@ -566,7 +567,7 @@ async function cmdSchedules(args: string[]): Promise<number> {
       return 0;
     }
     for (const r of rows) {
-      const timing = r.cron ?? (r.every_minutes !== null ? `every ${r.every_minutes}m` : "-");
+      const timing = r.cron ?? (r.every_minutes !== null ? `every ${r.every_minutes}m` : r.run_at !== null ? "once" : "-");
       const next = r.next_run_at !== null ? new Date(r.next_run_at).toISOString() : "-";
       console.log([r.id, r.enabled ? "on" : "off", r.kind, timing, `±${r.jitter_sec}s`, next, r.last_status ?? "-", r.name].join("\t"));
     }

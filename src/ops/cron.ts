@@ -136,6 +136,8 @@ export function jitterMs(key: string, slotMs: number, jitterSec: number, random?
 export interface TimingSpec {
   cron?: string | null;
   everyMinutes?: number | null;
+  /** 한 번만 도는 시각(epoch ms). 지터를 더하지 않는다 */
+  runAt?: number | null;
   jitterSec: number;
 }
 
@@ -144,6 +146,7 @@ export interface TimingSpec {
  * 그 칸을 쓰고, 이미 그 칸에서 돌았으면 호출하는 쪽이 last_run 뒤로 afterMs를 준다.
  */
 export function nextRunTime(spec: TimingSpec, key: string, afterMs: number, random?: () => number): number | null {
+  if (spec.runAt) return spec.runAt > afterMs ? spec.runAt : null;
   let slot: number | null;
   if (spec.cron) slot = nextCronTime(parseCron(spec.cron), afterMs);
   else if (spec.everyMinutes) slot = nextIntervalTime(spec.everyMinutes, afterMs);

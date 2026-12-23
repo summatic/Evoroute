@@ -147,7 +147,8 @@ evoroute cancel m_20261207_0003
 | `GET /api/sessions` | 읽기 | 수거 전 attempt(살아 있는 tmux 창): 미션·단계·에이전트·상태·마지막 활동·`tmux -L <소켓> attach -t <창>`·화면 끝부분 |
 | `GET /api/stats` · `GET /api/stats/agents?from=&to=` | 읽기 | 끝난 시도 기준 에이전트·모델별 성능(`perf_runs`·`perf_ok`·`perf_success_rate`)과 가용성(`avail_failures`·`avail_rate`) 분리 지표, 전체 성공률·평균 소요·한도 도달·재시도·승격 수, 범주별 성공률, 실패 분류, 미션 상태 수 |
 | `GET /api/alerts?status=&limit=` | 읽기 | 운영 경보 목록(`open`/`resolved` 필터, `detail` 읽기 시점 재마스킹, 읽기 전용) |
-| `GET /api/schedules` | 읽기 | 내장 스케줄러 목록과 스케줄당 최근 실행 5건(명령 원문·비밀 비노출, 읽기 전용) |
+| `GET /api/schedules` | 읽기 | 내장 스케줄러 목록과 스케줄당 최근 실행 5건(명령 원문·비밀 비노출). API로 만든 예약은 보낸 본문을 `definition`으로 함께 보냅니다 |
+| `POST /api/schedules` · `PUT /api/schedules/:id` · `DELETE /api/schedules/:id` | 쓰기 | 워크플로우 예약을 만들고, 정의 전체를 바꾸고, 지웁니다. 본문은 `{name?, workflow, inputs?, agents?, cron \| every_minutes \| run_at, enabled?, notify?}`입니다. `run_at`(unix ms)은 한 번만 실행합니다. `config.json`의 스케줄은 바꾸지 못하고, 셸 명령은 받지 않습니다 |
 | `GET /api/sms?status=&limit=` | 읽기 | 수신 문자 목록과 최신 답장 상태(OTP 차단 행은 원문 비노출, 비밀 재마스킹, 읽기 전용) |
 | `GET /api/interactions?status=&target_kind=&target_id=&limit=` | 읽기 | 범용 선택지 카드(`interactions`, DB v7) 목록 조회(`open`/`answered`/`expired`/`canceled` 필터, 읽기 시점 비밀 재마스킹 및 `sms` 답장 원문 비노출) |
 | `POST /api/interactions/:id/decide` | 쓰기 | `{action, value?}`로 선택지 카드를 원자적으로 결정하고 연결된 Slack 카드 버튼을 즉시 제거(결정 주체는 인증에서 `web`/`api`로 고정, 세션 쓰기 시 CSRF 필요, 이미 닫히거나 만료되면 409) |
@@ -364,7 +365,8 @@ evoroute schedules [--json]                        # 설정된 스케줄과 다�
   - **침묵 원칙**: 모두 정상이면 경보·Slack 알림 0건. 처음 발견 시 1건 `open` 알림, 쿨다운(`alert_cooldown_minutes`) 내 중복 억제, 복구 시 1건 `resolved` 전환 알림만 `ops.notify`로 남겨 `SlackBridge`가 `ops.alert_channel`(허용 채널 검사 통과)로 보냅니다.
   - 일일 `doctor --probe` 주기 점검을 지원하며, 모든 저장·알림 문자열은 절단 전에 토큰·API 키·URL을 마스킹합니다(`src/ops/redact.ts`).
 - **내장 스케줄러(`schedules`·`schedule_runs`)**: `script`(0-토큰 셸 점검), `workflow`(미션 자동 접수), `briefing`(24시간 미션·미해결 경보·답장 대기 문자 요약) 3종을 지원합니다.
-  - 5필드 `cron` 또는 `every_minutes` + 결정적 정시 지터(`jitter_sec`)로 실행 시각을 계산합니다.
+  - `workflow` 예약은 API로도 만들 수 있고(`user_schedules`, DB v12) 재시작 없이 적용됩니다. 데몬이 꺼져 있던 동안 지난 예약은 다시 켜졌을 때 한 번만 실행합니다.
+  - 5필드 `cron` 또는 `every_minutes`, 한 번만 도는 `run_at` + 결정적 정시 지터(`jitter_sec`)로 실행 시각을 계산합니다.
   - 출력이 `NO_REPLY`(기본 `silent_token`)이거나 공백이면 무음 억제(`suppressed`)합니다. `script`는 API 키·토큰 환경변수를 상속받지 않으며, 데몬 `SIGKILL` 뒤 재기동 시 고아 프로세스 그룹과 미확정 실행을 자동 수거합니다. 다만 프로세스 그룹 상태를 확인하지 못하면(`ps`·`pgrep` 실패 등) 그 실행을 `running`으로 두고, 그룹이 비었음을 확인할 때까지 같은 예약의 다음 실행을 시작하지 않습니다. 데몬이 살아 있는 동안 실행 도중 예외가 나면 그 예약만 건너뛰고 같은 배치의 다른 예약은 계속 실행하며, 남은 실행은 다음 틱에 실행 단위로 정산합니다(접수된 workflow 미션은 연결, 그룹 상태 불명은 유보). 정산을 저장하지 못했거나 그룹을 확인하지 못한 실행은 이후 틱마다 다시 확인합니다.
 
 ## 문자 브리지 (imsg-bridge, mission-8)

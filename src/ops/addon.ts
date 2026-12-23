@@ -17,6 +17,7 @@ import {
   settleScheduleRuns,
   syncSchedules,
 } from "./scheduler.js";
+import { allSchedules } from "./user-schedules.js";
 
 /**
  * 데몬에 붙는 운영·스케줄러 애드온(mission-8 ops-scheduler).
@@ -71,7 +72,7 @@ export function opsAddon(runner: Runner, log: (line: string) => void, o: OpsAddo
   const safeLog = (line: string) => log(redactOpsText(line));
 
   const hasOps = () => runner.cfg.ops.enabled;
-  const hasSchedules = () => runner.cfg.schedules.length > 0;
+  const hasSchedules = () => allSchedules(runner).length > 0;
   const canContinue = () => !stopped && !abortController?.signal.aborted && holdsLeaseFn();
   let googleWrites: GoogleWritePoller | null = null;
 
@@ -250,7 +251,7 @@ export function opsAddon(runner: Runner, log: (line: string) => void, o: OpsAddo
       }
       recoverMemory(true);
       // config.json에서 제거된 schedules 행을 enabled=0·next_run_at=NULL로 정리하기 위해 항상 동기화한다.
-      syncSchedules(runner.db, runner.cfg.schedules, now(), o.random);
+      syncSchedules(runner.db, allSchedules(runner), now(), o.random);
       nextHealthAt = 0;
       nextProbeAt = 0;
       nextReminderAt = 0;
@@ -261,7 +262,7 @@ export function opsAddon(runner: Runner, log: (line: string) => void, o: OpsAddo
       timer = setInterval(kick, tickMs);
       setImmediate(kick);
       safeLog(
-        `ops: 시작됨 (경보 ${hasOps() ? "켬" : "끔"} · 스케줄 ${runner.cfg.schedules.filter((s) => s.enabled).length}개 · 리마인더 켬)`,
+        `ops: 시작됨 (경보 ${hasOps() ? "켬" : "끔"} · 스케줄 ${allSchedules(runner).filter((s) => s.enabled).length}개 · 리마인더 켬)`,
       );
     },
     async stop() {

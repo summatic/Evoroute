@@ -543,6 +543,7 @@ export function listSchedules(db: Db): Record<string, unknown> {
     kind: string;
     cron: string | null;
     every_minutes: number | null;
+    run_at: number | null;
     jitter_sec: number;
     enabled: number;
     silent_token: string | null;
@@ -552,22 +553,25 @@ export function listSchedules(db: Db): Record<string, unknown> {
     last_status: string | null;
     last_summary: string | null;
     updated_at: number;
+    definition: string | null;
   }
   interface RawScheduleRun {
     id: string;
     slot_at: number | null;
     status: string;
     mission_id: string | null;
+    mission_status: string | null;
     output_summary: string | null;
     error: string | null;
     started_at: number;
     finished_at: number | null;
   }
-  const rows = db.prepare(`SELECT id, name, kind, cron, every_minutes, jitter_sec, enabled, silent_token, spec_json,
-      last_run_at, next_run_at, last_status, last_summary, updated_at
-      FROM schedules ORDER BY enabled DESC, name ASC, id ASC`).all() as unknown as RawScheduleRow[];
-  const recentStmt = db.prepare(`SELECT id, slot_at, status, mission_id, output_summary, error, started_at, finished_at
-      FROM schedule_runs WHERE schedule_id=? ORDER BY started_at DESC, id DESC LIMIT 5`);
+  const rows = db.prepare(`SELECT s.id, s.name, s.kind, s.cron, s.every_minutes, s.run_at, s.jitter_sec, s.enabled, s.silent_token, s.spec_json,
+      s.last_run_at, s.next_run_at, s.last_status, s.last_summary, s.updated_at, u.spec_json AS definition
+      FROM schedules s LEFT JOIN user_schedules u ON u.id = s.id ORDER BY s.enabled DESC, s.name ASC, s.id ASC`).all() as unknown as RawScheduleRow[];
+  const recentStmt = db.prepare(`SELECT r.id, r.slot_at, r.status, r.mission_id, m.status AS mission_status, r.output_summary, r.error, r.started_at, r.finished_at
+      FROM schedule_runs r LEFT JOIN missions m ON m.id = r.mission_id
+      WHERE r.schedule_id=? ORDER BY r.started_at DESC, r.id DESC LIMIT 5`);
 
   let enabledCount = 0;
   let failedCount = 0;
@@ -580,6 +584,7 @@ export function listSchedules(db: Db): Record<string, unknown> {
       slot_at: run.slot_at,
       status: run.status,
       mission_id: run.mission_id,
+      mission_status: run.mission_status,
       output_summary: run.output_summary ? redactViewText(run.output_summary) : null,
       error: run.error ? redactViewText(run.error) : null,
       started_at: run.started_at,
@@ -591,6 +596,7 @@ export function listSchedules(db: Db): Record<string, unknown> {
       kind: row.kind,
       cron: row.cron,
       every_minutes: row.every_minutes,
+      run_at: row.run_at,
       jitter_sec: Number(row.jitter_sec),
       enabled,
       silent_token: row.silent_token,
@@ -600,6 +606,8 @@ export function listSchedules(db: Db): Record<string, unknown> {
       last_status: row.last_status,
       last_summary: row.last_summary ? redactViewText(row.last_summary) : null,
       updated_at: row.updated_at,
+      // API로 만든 예약만: 만든 쪽이 보낸 본문 그대로(PUT으로 다시 보낼 수 있다)
+      definition: row.definition === null ? null : (JSON.parse(row.definition) as unknown),
       recent_runs: runs,
     };
   });

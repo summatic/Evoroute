@@ -1169,7 +1169,7 @@ describe("mission-8 dashboard-ext: 성능/가용성 분리·경보·스케줄·�
     assert.equal((byId.get("sc_6")!.spec as Record<string, unknown>).command_name, null, "이스케이프 공백 환경변수 구문은 fail-closed(null)");
     assert.equal((byId.get("sc_7")!.spec as Record<string, unknown>).has_command, true);
     assert.equal((byId.get("sc_7")!.spec as Record<string, unknown>).command_name, null, "미닫힘 따옴표 구문은 fail-closed(null)");
-    assert.equal((await call(port, "POST", "/api/schedules", { headers: { ...session, "x-evoroute-csrf": csrf }, body: {} })).status, 405);
+    assert.equal((await call(port, "PATCH", "/api/schedules", { headers: { ...session, "x-evoroute-csrf": csrf }, body: {} })).status, 405);
 
     // 4) /api/sms 필터·counts·OTP 마스킹·인용 비밀 마스킹·선형 복잡도·최근 sms_replies 조인·쓰기 경로 차단
     const smsStart = performance.now();

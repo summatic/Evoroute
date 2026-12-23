@@ -2,7 +2,7 @@
  * SQLite 스키마. 설계 v1.1 7장을 그대로 옮겼다.
  * 바꿀 때는 SCHEMA_VERSION을 올리고 migrate()에 단계를 추가한다.
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 const AGENT_STATS_VIEW = `
 CREATE VIEW agent_stats AS
@@ -720,4 +720,15 @@ BEGIN
 END;
 ${APPROVED_EFFECTS_RECONCILE_V11}
 CREATE INDEX approved_effects_by_status ON approved_effects(status, created_at);
+`;
+
+/** v12: API로 만든 workflow 예약의 정의(user_schedules)와 한 번만 도는 시각(schedules.run_at). */
+export const SCHEMA_V12 = `
+CREATE TABLE user_schedules (
+  id         TEXT PRIMARY KEY,
+  spec_json  TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+ALTER TABLE schedules ADD COLUMN run_at INTEGER;
 `;
