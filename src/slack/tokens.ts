@@ -27,23 +27,24 @@ export { execSecurity, type SecurityExec };
 
 const PREFIX = { app: "xapp-", bot: "xoxb-" } as const;
 
-export async function readSlackTokens(o: { platform?: NodeJS.Platform; exec?: SecurityExec } = {}): Promise<TokenResult> {
+export async function readSlackTokens(o: { platform?: NodeJS.Platform; exec?: SecurityExec; service?: string } = {}): Promise<TokenResult> {
   const platform = o.platform ?? process.platform;
   if (platform !== "darwin") {
     return { ok: false, code: "unsupported", message: `Slack 토큰은 macOS 키체인에서만 읽습니다(지금 OS: ${platform}). Slack 연동 없이 계속합니다` };
   }
   const exec = o.exec ?? execSecurity;
+  const service = o.service ?? KEYCHAIN_SERVICE;
   const out: Partial<Record<"app" | "bot", string>> = {};
   for (const kind of ["app", "bot"] as const) {
     const account = KEYCHAIN_ACCOUNTS[kind];
-    const res = await vault.get(KEYCHAIN_SERVICE, account, { platform, exec });
+    const res = await vault.get(service, account, { platform, exec });
     if (!res.ok) {
       const code = res.code === "invalid" ? "error" : res.code;
       return { ok: false, code, account, message: res.message };
     }
     const value = res.value;
     if (!value.startsWith(PREFIX[kind]) || /\s/.test(value)) {
-      return { ok: false, code: "malformed", account, message: `키체인의 ${KEYCHAIN_SERVICE}/${account} 값이 ${PREFIX[kind]}로 시작하는 토큰이 아닙니다` };
+      return { ok: false, code: "malformed", account, message: `키체인의 ${service}/${account} 값이 ${PREFIX[kind]}로 시작하는 토큰이 아닙니다` };
     }
     out[kind] = value;
   }

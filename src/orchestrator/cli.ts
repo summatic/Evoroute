@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getAdapter } from "../adapters/index.js";
+import type { AgentAccounts, Config } from "../config.js";
+import { accountEnvironment } from "../runner/agent-env.js";
 import type { ParsedResult } from "../adapters/types.js";
 import type { OrchestratorInput, OrchestratorPlan } from "./types.js";
 import { redactIngress } from "../security/redact-ingress.js";
@@ -11,10 +13,10 @@ export class OrchestratorLimited extends Error {
   constructor(readonly scope: "account" | "model", readonly resetAt?: number) { super("orchestrator_limited"); }
 }
 
-function cliEnvironment(): NodeJS.ProcessEnv {
+function cliEnvironment(accounts: AgentAccounts): NodeJS.ProcessEnv {
   const keys = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SystemRoot", "APPDATA", "LOCALAPPDATA",
     "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"];
-  return Object.fromEntries(keys.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
+  return { ...Object.fromEntries(keys.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]])), ...accountEnvironment(accounts) };
 }
 
 function memoryPromptData(ctx: OrchestratorInput): string {
@@ -63,15 +65,16 @@ ${memoryPromptData(ctx)}
 }
 
 /** One short, read-only CLI call. The process never executes a tool; it only proposes a plan. */
-export async function cliDecide(agent: string, model: string | null, ctx: OrchestratorInput): Promise<OrchestratorPlan> {
+export async function cliDecide(agent: string, model: string | null, ctx: OrchestratorInput,
+  cfg: Pick<Config, "accounts" | "externalSandbox"> = { accounts: {}, externalSandbox: false }): Promise<OrchestratorPlan> {
   const adapter = getAdapter(agent);
   const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "evoroute-orchestrator-"));
   try {
     const prompt = buildOrchestratorPrompt(ctx);
-    const plan = adapter.build({ promptText: prompt, cwd: runDir, runDir, profile: "read-only", ...(model ? { model } : {}) });
+    const plan = adapter.build({ promptText: prompt, cwd: runDir, runDir, profile: "read-only", externalSandbox: cfg.externalSandbox, ...(model ? { model } : {}) });
     const raw = await new Promise<{ stdout: string; stderr: string; timedOut: boolean }>((resolve, reject) => {
       const child = spawn(plan.argv[0]!, plan.argv.slice(1), { cwd: runDir, stdio: ["pipe", "pipe", "pipe"], shell: false,
-        env: cliEnvironment(), detached: process.platform !== "win32" });
+        env: cliEnvironment(cfg.accounts), detached: process.platform !== "win32" });
       let stdout = "", stderr = "";
       let timedOut = false;
       let hardTimer: NodeJS.Timeout | null = null;

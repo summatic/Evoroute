@@ -18,13 +18,13 @@ interface CommandResult {
 }
 
 function runCommand(
-  argv: readonly string[], cwd: string, home: string, timeoutMs: number,
+  argv: readonly string[], cwd: string, env: Record<string, string>, timeoutMs: number,
   input?: string, signInWait?: (stderr: string) => boolean,
 ): Promise<CommandResult> {
   return new Promise((resolve) => {
     const grouped = process.platform !== "win32";
     const child = spawn(argv[0]!, argv.slice(1), {
-      cwd, env: agentEnvironment(home), stdio: ["pipe", "pipe", "pipe"], detached: grouped,
+      cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: grouped,
     });
     let stdout = "";
     let stderr = "";
@@ -63,15 +63,16 @@ function runCommand(
   });
 }
 
-async function probeAgent(agent: string, home: string) {
+async function probeAgent(agent: string, cfg: Config) {
   const adapter = getAdapter(agent);
+  const env = agentEnvironment(cfg.userHome, cfg.accounts);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "evoroute-probe-"));
   try {
-    const ver = await runCommand([agent, ...adapter.versionArgs], cwd, home, 10_000);
+    const ver = await runCommand([agent, ...adapter.versionArgs], cwd, env, 10_000);
     const versionLine = (ver.stdout || ver.stderr).trim().split(/\r?\n/, 1)[0]?.slice(0, 120);
     const version = ver.failure ? null : versionLine?.replace(/[\u0000-\u001f\u007f]/g, "") || null;
-    const plan = adapter.build({ promptText: PROMPT, cwd, runDir: cwd, profile: "read-only" });
-    const run = await runCommand(plan.argv, cwd, home, 30_000,
+    const plan = adapter.build({ promptText: PROMPT, cwd, runDir: cwd, profile: "read-only", externalSandbox: cfg.externalSandbox });
+    const run = await runCommand(plan.argv, cwd, env, 30_000,
       plan.promptVia === "stdin" ? PROMPT : undefined, adapter.isWaitingForSignIn);
     const parsed = adapter.parse(run.stdout, { stderr: run.stderr });
     const hint = run.failure === "sign_in" ? "sign_in" : parsed.ok === true ? undefined : parsed.hint;
@@ -90,7 +91,7 @@ export async function probeAvailability(cfg: Config, agents: readonly string[] =
   const db = openDb(cfg.dbPath);
   try {
     const results = await Promise.allSettled(targets.map(async (name) => {
-      const { agent, version, failure, reason, quotaResetAt } = await probeAgent(name, cfg.userHome);
+      const { agent, version, failure, reason, quotaResetAt } = await probeAgent(name, cfg);
       return tx(db, () => {
         const now = Date.now();
         if (reason === "limit") recordQuota(db, agent, null, now, cfg.limits.quota_cooldown_minutes, quotaResetAt);

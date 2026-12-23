@@ -1,3 +1,4 @@
+import { keychainService } from "../config.js";
 import type { DaemonAddon } from "../daemon/daemon.js";
 import type { Runner } from "../runner/runner.js";
 import { SlackBridge } from "./bridge.js";
@@ -31,12 +32,13 @@ export function slackAddon(runner: Runner, log: (line: string) => void, o: Slack
     async start({ port, wake }) {
       const cfg = runner.cfg.slack;
       if (!cfg?.enabled) return;
+      const service = keychainService(runner.cfg, "slack");
       if (!cfg.allowedUsers.length || !cfg.allowedChannels.length) {
         log("slack: allowed_users·allowed_channels가 비어 있어 모든 명령에 '권한 없음'만 답합니다");
       }
-      const t = await (o.readTokens ?? (() => readSlackTokens()))();
+      const t = await (o.readTokens ?? (() => readSlackTokens({ service })))();
       if (!t.ok) {
-        log(`slack: 시작하지 않습니다. ${t.message}${t.code === "missing" || t.code === "empty" || t.code === "malformed" ? " (security add-generic-password -U -s evoroute-slack -a <app-token|bot-token> -w 로 넣으세요)" : ""}`);
+        log(`slack: 시작하지 않습니다. ${t.message}${t.code === "missing" || t.code === "empty" || t.code === "malformed" ? " (security add-generic-password -U -s ${service} -a <app-token|bot-token> -w 로 넣으세요)" : ""}`);
         return;
       }
       if (stopped) return;
@@ -51,7 +53,7 @@ export function slackAddon(runner: Runner, log: (line: string) => void, o: Slack
         dashboard: () => `http://127.0.0.1:${port}`,
         wake,
         onMention: makeMentionHandler(runner, wake, undefined, { botToken,
-          stt: o.stt ?? new GroqWhisperAdapter(runner.cfg.ingress.stt) }, safeLog),
+          stt: o.stt ?? new GroqWhisperAdapter({ ...runner.cfg.ingress.stt, vaultService: keychainService(runner.cfg, "groq") }) }, safeLog),
         log: safeLog,
         redact,
         ...o.bridge,

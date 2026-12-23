@@ -221,7 +221,7 @@ export class Runner {
     const adapter = getAdapter(req.agent);
     const promptText = normalizePrompt(req.promptText);
 
-    const plan = adapter.build({ promptText, cwd: workspace, runDir, profile: req.profile, model: req.model, effort: req.effort });
+    const plan = adapter.build({ promptText, cwd: workspace, runDir, profile: req.profile, model: req.model, effort: req.effort, externalSandbox: this.cfg.externalSandbox });
     const [exe, ...rest] = plan.argv;
     const resolved = exe ? resolveExecutable(exe) : null;
     const spec: WrapperSpec = {
@@ -229,7 +229,7 @@ export class Runner {
       argv: [resolved ?? exe ?? "", ...rest],
       cwd: workspace,
       env: {
-        ...agentEnvironment(this.cfg.userHome),
+        ...agentEnvironment(this.cfg.userHome, this.cfg.accounts),
         EVOROUTE_ATTEMPT_ID: attemptId,
       },
       promptVia: plan.promptVia,

@@ -13,6 +13,7 @@ const PROFILE_ARGS = {
 /**
  * Codex CLI one-shot: `codex exec --json -o <파일> -`.
  * JSONL 순서: thread.started → turn.started → item.completed… → turn.completed | turn.failed (스파이크 1.1-3)
+ * externalSandbox면 파일 제한을 바깥 샌드박스에 맡긴다. 이때 read-only는 프롬프트 지시일 뿐 강제되지 않는다.
  */
 export const codex: Adapter = {
   name: "codex",
@@ -26,7 +27,7 @@ export const codex: Adapter = {
       "-o", lastMessageFile,
       "-C", input.cwd,
       "--skip-git-repo-check",
-      ...PROFILE_ARGS[input.profile],
+      ...(input.externalSandbox && input.profile !== "full" ? ["-s", "danger-full-access"] : PROFILE_ARGS[input.profile]),
     ];
     if (input.model) argv.push("-m", input.model);
     if (input.effort) argv.push("-c", `model_reasoning_effort="${input.effort}"`);

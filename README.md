@@ -112,6 +112,25 @@ evoroute cancel m_20261207_0003
 - 이 파일은 설정 변조 검사의 보호 대상이라, 에이전트가 고쳐 `allow_full`을 켜면 그 attempt는 `config_tampered`로 실패하고 파일은 원복됩니다. 원복 전에 시작한 프로세스가 고친 값을 읽었을 수 있으므로, 파일에서 읽은 `allow_full`은 full attempt를 만들고 띄우는 시점에 파일을 다시 읽어 시작 때 값과 지금 값이 모두 허용일 때만 허용합니다. 그 시점에는 실행 슬롯이 비어 있어 앞 attempt는 이미 수거·원복된 뒤입니다. 상한 값은 프로세스 시작 때 읽으므로 같은 창에서 올라간 값을 읽을 수 있습니다. 같은 OS 사용자 권한으로 plist나 셸 설정을 고치는 것과 함께 R-1(사용자 분리)에서 다룹니다.
 - `full` 권한은 접수 때와 attempt를 만들고 띄우기 직전에 실행기 설정으로 다시 확인합니다. 접수한 프로세스는 허용했어도 실행하는 데몬이 허용하지 않으면 창을 열지 않고 미션을 `failed`(`full_not_allowed:<단계>`)로 닫습니다.
 
+### 한 머신에서 인스턴스를 여러 개 띄우기
+
+개인용과 회사용처럼 계정을 나눠 쓰려면 인스턴스마다 `EVOROUTE_HOME`, `port`, `tmux_socket`을 다르게 두고 아래 값을 더합니다. 아무것도 적지 않으면 기존 동작과 같습니다.
+
+```json
+{ "port": 7811, "tmux_socket": "evoroute-work", "keychain_prefix": "evoroute-work",
+  "accounts": { "claude_config_dir": "/절대/경로/claude", "codex_home": "/절대/경로/codex" } }
+```
+
+| 설정 | 환경변수 | 내용 |
+| --- | --- | --- |
+| `accounts.claude_config_dir` | `EVOROUTE_CLAUDE_CONFIG_DIR` | 에이전트에 `CLAUDE_CONFIG_DIR`로 넘깁니다. 설정 변조 검사도 이 폴더의 `settings.json`을 봅니다 |
+| `accounts.codex_home` | `EVOROUTE_CODEX_HOME` | 에이전트에 `CODEX_HOME`으로 넘깁니다. 설정 변조 검사도 이 폴더의 `config.toml`·`hooks.json`을 봅니다 |
+| `keychain_prefix`(기본 `evoroute`) | `EVOROUTE_KEYCHAIN_PREFIX` | 키체인 서비스 이름의 앞부분입니다. `<앞부분>-slack`, `<앞부분>-google`, `<앞부분>-groq`를 읽습니다 |
+| 없음 | `EVOROUTE_EXTERNAL_SANDBOX=1` | evoroute 전체를 이미 `sandbox-exec` 등으로 감싸 실행할 때 켭니다 |
+
+- 셸에서 물려받은 `CLAUDE_CONFIG_DIR`·`CODEX_HOME`은 전과 같이 미션 실행에 쓰지 않습니다. Antigravity는 계정 폴더를 바꿀 수 없어 인스턴스가 같은 로그인을 씁니다.
+- `EVOROUTE_EXTERNAL_SANDBOX=1`이면 Codex를 `-s danger-full-access`로 실행합니다. macOS는 샌드박스 안에서 샌드박스를 또 켜지 못하기 때문입니다. 파일 제한은 바깥 샌드박스가 맡으며, **Codex의 `read-only`는 강제되지 않습니다**. 원본을 지켜야 하는 읽기 전용 작업에는 `claude`·`agy`를 쓰거나 `clone` 작업 폴더를 쓰세요. 이 값을 켜면 계정 폴더의 설정 파일을 변조 검사에서 뺍니다. 같은 폴더를 쓰는 대화형 CLI가 설정을 바꿀 수 있기 때문입니다. 바깥 샌드박스가 있는지는 감싸서 실행한 쪽만 알 수 있어 설정 파일로는 받지 않습니다.
+
 ### 로컬 HTTP API (설계 8.2)
 
 `127.0.0.1:<port>`에만 바인드합니다(`--port`, `EVOROUTE_PORT`, 기본 7788). `Host` 헤더는 정확히 `127.0.0.1:<port>` 또는 `localhost:<port>` 하나여야 하며, 중복 Host, absolute-form 요청 대상, 다른 출처의 `Origin`은 거부합니다(DNS 리바인딩·교차 출처 차단). `/api/health`를 뺀 모든 `/api/` 요청(읽기·쓰기·SSE)은 인증을 요구합니다. 인증은 `X-Evoroute-Token`(또는 `Authorization: Bearer`) 헤더, 또는 아래 "대시보드"의 브라우저 세션입니다. 쓰기는 `application/json` 본문만 받습니다. 토큰은 데몬이 처음 시작할 때 `<EVOROUTE_HOME>/.token`(기본 `~/evoroute/.token`, 권한 600)에 만듭니다. 권한이 정확히 600이 아닌 토큰 파일은 새 토큰으로 바꾸고, 심볼릭 링크이거나 다른 사용자의 파일이면 시작하지 않습니다. 생성·회전은 데이터 폴더 DB의 쓰기 트랜잭션(`BEGIN IMMEDIATE`) 안에서 하므로 여러 프로세스가 동시에 회전해도 모두 같은 토큰을 받습니다. 잠금을 쥔 프로세스가 죽으면 SQLite(OS)가 잠금을 풉니다. 데이터 폴더는 DB를 열기 전에 권한을 700으로 맞춥니다. 그룹이나 다른 사용자가 쓸 수 있는 기존 데이터 폴더는 거부합니다.

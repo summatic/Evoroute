@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import type { Config, ScheduleConfig, ScheduleKind } from "../config.js";
+import { type Config, keychainService, type ScheduleConfig, type ScheduleKind } from "../config.js";
 import { holdsDaemonLease, submitMission } from "../daemon/queue.js";
 import { type Db, tx, withBusyRetry } from "../db/db.js";
 import { groupState, matchStart, type ProcSys, processStart, realProcSys, sameProcessAlive, selfProcessStart } from "../proc.js";
@@ -147,7 +147,7 @@ function readClock(now?: number | (() => number)): number {
 /** script 실행용 최소 화이트리스트 환경. 공급자 API 키·Slack 토큰 등 부모 비밀을 넘기지 않는다. */
 export function scriptEnvironment(cfg: Config): Record<string, string> {
   const env: Record<string, string> = {
-    ...agentEnvironment(cfg.userHome),
+    ...agentEnvironment(cfg.userHome, cfg.accounts),
     EVOROUTE_HOME: cfg.home,
   };
   if (process.env.TZ) env.TZ = process.env.TZ;
@@ -795,7 +795,7 @@ export async function executeSchedule(
     let google: GoogleBriefingSections | undefined;
     if (runner.cfg.googleEnabled) {
       try { google = opts.collectGoogle ? await opts.collectGoogle(runner.db, startedAt)
-        : await collectGoogleBriefing(runner.db, startedAt, { log: opts.logGoogle }); }
+        : await collectGoogleBriefing(runner.db, startedAt, { log: opts.logGoogle, vaultService: keychainService(runner.cfg, "google") }); }
       catch { opts.logGoogle?.("google: 브리핑 수집 실패 (unavailable)"); }
     }
     let outcome: ScheduleRunOutcome | null = null;
