@@ -855,6 +855,7 @@ export class Engine {
       workspace: a.workspace,
       runDir: a.run_dir,
       profile: d.permission_profile,
+      guard: d.guard,
       existingWorkspace: d.workspace !== "scratch",
       quotaCooldownMinutes: c.limits.quota_cooldown_minutes,
       maxWorkspaceBytes: c.limits.max_workspace_bytes,

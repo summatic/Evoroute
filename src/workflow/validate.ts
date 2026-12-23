@@ -1,6 +1,6 @@
 import { isDocument, parseDocument } from "yaml";
 import { KNOWN_AGENTS } from "../adapters/index.js";
-import { PERMISSION_PROFILES, type PermissionProfile } from "../adapters/types.js";
+import { GUARDED_AGENTS, HOOK_EVENTS, PERMISSION_PROFILES, type PermissionProfile, type StepGuard, type StepHook } from "../adapters/types.js";
 import { formatCandidateSpec, tryParseCandidateSpec } from "../config.js";
 import { DEFAULT_LIMITS, LIMIT_KEYS, type Limits } from "../limits.js";
 import { type Expr, parseExpr } from "./expr.js";
@@ -42,8 +42,11 @@ const STEP_KEYS = [
   "id", "kind", "depends_on", "when", "optional_inputs", "prompt", "prompt_file", "route", "retry",
   "timeout_minutes", "stall_minutes", "verify", "permission_profile", "full_reason",
   // output 스키마 강제는 후속 단계에서 한다.
-  "output", "workspace",
+  "output", "workspace", "guard",
 ];
+const GUARD_KEYS = ["deny_tools", "max_turns", "hooks"];
+const HOOK_KEYS = ["on", "tools", "run"];
+const MAX_HOOKS = 20;
 const ROUTE_KEYS = ["agent", "model", "effort", "prefer", "capability", "tier"];
 const OUTPUT_KEYS = ["format", "schema"];
 const VERIFY_KEYS: Record<string, string[]> = {
@@ -165,6 +168,39 @@ class Checker {
       return undefined;
     }
     return v as PermissionProfile;
+  }
+
+  /** 지킬 수 없는 제한은 조용히 무시하지 않고 거부한다. */
+  guard(where: string, v: unknown, agent: string | undefined): StepGuard | undefined {
+    const o = this.obj(where, v);
+    if (!o) return undefined;
+    this.keys(where, o, GUARD_KEYS);
+    if (!agent || !GUARDED_AGENTS.includes(agent)) this.err(where, `route.agent가 ${GUARDED_AGENTS.join(" | ")}일 때만 쓸 수 있습니다`);
+    const deny = this.strList(`${where}.deny_tools`, o.deny_tools);
+    if (deny.some((rule) => !rule.trim())) this.err(`${where}.deny_tools`, "빈 규칙은 쓸 수 없습니다");
+    const turns = this.int(`${where}.max_turns`, o.max_turns, 1, 1000);
+    if (o.hooks !== undefined && (!Array.isArray(o.hooks) || o.hooks.length > MAX_HOOKS)) this.err(`${where}.hooks`, `${MAX_HOOKS}개까지의 목록이어야 합니다`);
+    const hooks: StepHook[] = [];
+    (Array.isArray(o.hooks) ? o.hooks : []).forEach((h: unknown, i) => {
+      const at = `${where}.hooks[${i}]`;
+      const ho = isObj(h) ? h : {};
+      this.keys(at, ho, HOOK_KEYS);
+      const on = HOOK_EVENTS.find((event) => event === ho.on);
+      if (!on) this.err(`${at}.on`, `${HOOK_EVENTS.join(" | ")} 중 하나여야 합니다`);
+      const run = this.str(`${at}.run`, ho.run) ?? "";
+      if (!run.trim() || run.includes("\u0000")) this.err(`${at}.run`, "NUL 문자가 없는 명령이 필요합니다");
+      const tools = this.str(`${at}.tools`, ho.tools);
+      if (tools !== undefined) {
+        if (on === "stop") this.err(`${at}.tools`, "stop에는 쓸 수 없습니다");
+        try {
+          new RegExp(tools);
+        } catch {
+          this.err(`${at}.tools`, "올바른 정규식이 아닙니다");
+        }
+      }
+      if (on) hooks.push({ on, run, ...(tools ? { tools } : {}) });
+    });
+    return { deny_tools: deny, hooks, ...(turns ? { max_turns: turns } : {}) };
   }
 
   retry(where: string, v: unknown): Partial<RetrySpec> {
@@ -694,6 +730,8 @@ export function validateWorkflow(src: WorkflowSource, settings: Limits = DEFAULT
     const tier = route.tier === "low" || route.tier === "mid" || route.tier === "high" ? route.tier : undefined;
     if (route.tier !== undefined && !tier) c.err(`${label}.route.tier`, "low | mid | high 중 하나여야 합니다");
 
+    const guard = c.guard(`${label}.guard`, so.guard, agent);
+
     const out = c.obj(`${label}.output`, so.output);
     if (out) {
       c.keys(`${label}.output`, out, OUTPUT_KEYS);
@@ -805,6 +843,7 @@ export function validateWorkflow(src: WorkflowSource, settings: Limits = DEFAULT
         permission_profile: effectiveProfile,
         ...(fullReason ? { full_reason: fullReason } : {}),
         workspace,
+        ...(guard ? { guard } : {}),
         verify,
       },
     });

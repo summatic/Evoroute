@@ -5,7 +5,7 @@ import { collectFile, FailureCollector, failureSignature, signatureFromDigest } 
 import fs from "node:fs";
 import path from "node:path";
 import { getAdapter } from "../adapters/index.js";
-import type { ParsedResult, PermissionProfile } from "../adapters/types.js";
+import type { ParsedResult, PermissionProfile, StepGuard } from "../adapters/types.js";
 import type { Config } from "../config.js";
 import { appendEvent, type Db, tx } from "../db/db.js";
 import { nextAttemptId, nextMissionId } from "../ids.js";
@@ -51,6 +51,7 @@ export interface LaunchSpec {
   profile: PermissionProfile;
   model?: string;
   effort?: string;
+  guard?: StepGuard;
   /** 워크플로우 미션: 이 실행기가 쥔 미션 실행권 토큰. 일치하지 않으면 창을 열지 않는다. */
   leaseToken?: string;
   /**
@@ -222,7 +223,7 @@ export class Runner {
     const adapter = getAdapter(req.agent);
     const promptText = normalizePrompt(req.promptText);
 
-    const plan = adapter.build({ promptText, cwd: workspace, runDir, profile: req.profile, model: req.model, effort: req.effort, externalSandbox: this.cfg.externalSandbox });
+    const plan = adapter.build({ promptText, cwd: workspace, runDir, profile: req.profile, model: req.model, effort: req.effort, externalSandbox: this.cfg.externalSandbox, guard: req.guard });
     const [exe, ...rest] = plan.argv;
     const resolved = exe ? resolveExecutable(exe) : null;
     const spec: WrapperSpec = {

@@ -1,4 +1,4 @@
-import type { PermissionProfile } from "../adapters/types.js";
+import type { PermissionProfile, StepGuard } from "../adapters/types.js";
 import type { Limits } from "../limits.js";
 import type { Expr } from "./expr.js";
 
@@ -106,6 +106,7 @@ export interface StepDef {
   stall_minutes: number;
   permission_profile: PermissionProfile;
   workspace: WorkspaceMode;
+  guard?: StepGuard;
   full_reason?: string;
   verify: VerifySpec[];
 }
