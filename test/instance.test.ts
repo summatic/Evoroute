@@ -28,6 +28,12 @@ test("설정이 없으면 계정 폴더·키체인 이름·샌드박스가 기�
   assert.deepEqual(cfg.accounts, {});
   assert.equal(cfg.externalSandbox, false);
   assert.deepEqual((["slack", "google", "groq"] as const).map((name) => keychainService(cfg, name)), ["evoroute-slack", "evoroute-google", "evoroute-groq"]);
+  const user = process.env.USER;
+  t.after(() => user === undefined ? delete process.env.USER : process.env.USER = user);
+  process.env.USER = "someone";
+  assert.deepEqual(Object.keys(agentEnvironment(cfg.userHome, cfg.accounts)), ["HOME", "USER", "PATH", "LANG"]);
+  assert.equal(agentEnvironment(cfg.userHome).USER, "someone");
+  delete process.env.USER;
   assert.deepEqual(Object.keys(agentEnvironment(cfg.userHome, cfg.accounts)), ["HOME", "PATH", "LANG"]);
 });
 
