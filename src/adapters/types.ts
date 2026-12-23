@@ -10,6 +10,8 @@ export interface BuildInput {
   profile: PermissionProfile;
   model?: string;
   effort?: string;
+  /** 바깥 샌드박스 안에서 실행 중. macOS는 샌드박스를 겹쳐 켜지 못하므로 CLI 자체 샌드박스를 쓰지 않는다. */
+  externalSandbox?: boolean;
 }
 
 export interface LaunchPlan {

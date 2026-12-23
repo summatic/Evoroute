@@ -150,7 +150,10 @@ export function snapshotConfig(cfg: Config, db: Db, attemptId: string): string {
     ...Object.keys(JSON.parse(r.files_json ?? "{}")).map((p) => path.resolve(path.dirname(r.source_path), p)),
   ]);
   const trees = ["workflows", "policy", "prompts", "evals"].map((name) => path.join(cfg.home, name));
-  const userPaths = [".claude/settings.json", ".codex/config.toml", ".codex/hooks.json"].map((name) => path.join(cfg.userHome, name));
+  const claudeDir = cfg.accounts.claudeConfigDir ?? path.join(cfg.userHome, ".claude");
+  const codexDir = cfg.accounts.codexHome ?? path.join(cfg.userHome, ".codex");
+  // 바깥 샌드박스가 감싼 인스턴스는 같은 계정 폴더를 사람이 쓰는 CLI와 함께 쓴다. 그 CLI가 바꾼 설정을 변조로 보고 되돌리지 않는다.
+  const userPaths = cfg.externalSandbox ? [] : [path.join(claudeDir, "settings.json"), path.join(codexDir, "config.toml"), path.join(codexDir, "hooks.json")];
   const forbiddenRoots = [cfg.userHome, ...userPaths.map((file) => path.dirname(file)), cfg.home].map(canonicalEntry);
   const runtime = [cfg.dbPath, cfg.runsDir, cfg.workDir, path.join(cfg.home, "config-guard")].map(canonicalEntry);
   // 운영 설정 파일(allow_full·상한)도 에이전트가 바꾸지 못하게 지킨다.

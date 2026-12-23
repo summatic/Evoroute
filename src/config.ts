@@ -37,6 +37,12 @@ export interface Config {
   allowFullSource?: "env" | "file" | "default";
   /** loadConfig 당시의 EVOROUTE_SLACK_ENABLED override(allowFullNow의 config.json 재읽기에 일관되게 전달). */
   slackEnabledOverride?: string;
+  /** 에이전트 CLI의 계정 폴더. 비어 있으면 각 CLI의 기본 폴더(~/.claude, ~/.codex)를 쓴다. */
+  accounts: AgentAccounts;
+  /** 이 인스턴스의 키체인 서비스 이름 앞부분. 기본 evoroute → evoroute-slack, evoroute-google, evoroute-groq */
+  keychainPrefix: string;
+  /** 바깥에서 이미 샌드박스로 감싼 채 실행 중이다(EVOROUTE_EXTERNAL_SANDBOX=1). Codex 자체 샌드박스를 끈다. */
+  externalSandbox: boolean;
   userHome: string;
   protectedPaths: string[];
   limits: Limits;
@@ -51,6 +57,13 @@ export interface Config {
   /** 문자(iMessage/SMS) 연동 설정 계약. 이 노드는 검증·노출만 하고 후속 imsg-bridge가 읽는다 */
   sms: SmsConfig;
   memory: MemoryConfig;
+}
+
+export interface AgentAccounts {
+  /** CLAUDE_CONFIG_DIR로 넘길 절대 경로 */
+  claudeConfigDir?: string;
+  /** CODEX_HOME으로 넘길 절대 경로 */
+  codexHome?: string;
 }
 
 export interface OpsConfig {
@@ -144,7 +157,9 @@ export function parseIngressConfig(value: unknown, where = "ingress"): IngressCo
  * 사용자 소유이거나 일반 파일이 아니면 읽지 않고 오류로 멈춘다.
  */
 export const CONFIG_FILE = "config.json";
-const CONFIG_KEYS = ["allow_full", "ladder", "orchestrator", "ingress", "google", "memory", "limits", "port", "daemon_concurrency", "tmux_socket", "agent_budgets", "slack", "ops", "schedules", "sms"];
+const CONFIG_KEYS = ["allow_full", "accounts", "keychain_prefix", "ladder", "orchestrator", "ingress", "google", "memory", "limits", "port", "daemon_concurrency", "tmux_socket", "agent_budgets", "slack", "ops", "schedules", "sms"];
+/** config.json의 accounts 키와 같은 뜻의 환경변수 */
+const ACCOUNT_KEYS = [["claude_config_dir", "EVOROUTE_CLAUDE_CONFIG_DIR"], ["codex_home", "EVOROUTE_CODEX_HOME"]] as const;
 const SLACK_KEYS = ["enabled", "allowed_users", "allowed_channels"];
 const OPS_KEYS = ["enabled", "disk_min_gb", "alert_cooldown_minutes", "check_interval_seconds", "probe_recovery_minutes", "probe_daily_hour", "check_tailscale", "alert_channel"];
 const SCHEDULE_KEYS = ["id", "name", "kind", "cron", "every_minutes", "jitter_sec", "enabled", "silent_token", "command", "workflow", "inputs", "agents", "notify"];
@@ -474,6 +489,19 @@ export function readConfigFile(home: string, slackEnabledOverride?: string): Rec
     if (typeof o[k] !== "number" || !Number.isInteger(o[k])) throw new Error(`${file}: ${k}는 정수입니다`);
     env[envKey] = String(o[k]);
   }
+  if (o.accounts !== undefined) {
+    const accounts = plainObject(o.accounts, `${file}: accounts`);
+    onlyKeys(accounts, ACCOUNT_KEYS.map(([k]) => k), `${file}: accounts`);
+    for (const [k, envKey] of ACCOUNT_KEYS) {
+      if (accounts[k] === undefined) continue;
+      if (typeof accounts[k] !== "string") throw new Error(`${file}: accounts.${k}는 절대 경로 문자열입니다`);
+      env[envKey] = accountDir(accounts[k], `${file}: accounts.${k}`);
+    }
+  }
+  if (o.keychain_prefix !== undefined) {
+    if (typeof o.keychain_prefix !== "string") throw new Error(`${file}: keychain_prefix는 문자열입니다`);
+    env.EVOROUTE_KEYCHAIN_PREFIX = parseKeychainPrefix(o.keychain_prefix, `${file}: keychain_prefix`);
+  }
   if (o.tmux_socket !== undefined) {
     if (typeof o.tmux_socket !== "string" || !/^[\w.-]{1,64}$/.test(o.tmux_socket)) throw new Error(`${file}: tmux_socket은 짧은 이름입니다`);
     env.EVOROUTE_TMUX_SOCKET = o.tmux_socket;
@@ -531,6 +559,28 @@ export function readConfigFile(home: string, slackEnabledOverride?: string): Rec
   return env;
 }
 
+function accountDir(value: string, where: string): string {
+  if (!path.isAbsolute(value) || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${where}: 절대 경로가 필요합니다`);
+  return path.resolve(value);
+}
+
+function parseAccounts(env: NodeJS.ProcessEnv): AgentAccounts {
+  const dir = (key: string) => (env[key] ? accountDir(env[key], key) : undefined);
+  const claudeConfigDir = dir("EVOROUTE_CLAUDE_CONFIG_DIR");
+  const codexHome = dir("EVOROUTE_CODEX_HOME");
+  return { ...(claudeConfigDir ? { claudeConfigDir } : {}), ...(codexHome ? { codexHome } : {}) };
+}
+
+function parseKeychainPrefix(value: string, where: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)) throw new Error(`${where}: 영문·숫자로 시작하는 64자 이하 이름(영문·숫자·.·_·-)입니다`);
+  return value;
+}
+
+/** 이 인스턴스가 쓰는 키체인 서비스 이름 */
+export function keychainService(cfg: Pick<Config, "keychainPrefix">, name: "slack" | "google" | "groq"): string {
+  return `${cfg.keychainPrefix}-${name}`;
+}
+
 function parseSlack(env: NodeJS.ProcessEnv): SlackConfig {
   const enabled = env.EVOROUTE_SLACK_ENABLED === "1";
   // 켜져 있으면 모양이 틀린 ID를 오류로 멈추고, 꺼져 있으면 틀린 것만 버린다(맞을 수 없는 값이라 허용 범위가 넓어지지 않는다).
@@ -576,6 +626,10 @@ export function loadConfig(processEnv: NodeJS.ProcessEnv = process.env): Config 
     slack: parseSlack(env),
     home,
     limits: loadLimits(env),
+    accounts: parseAccounts(env),
+    keychainPrefix: parseKeychainPrefix(env.EVOROUTE_KEYCHAIN_PREFIX ?? "evoroute", "EVOROUTE_KEYCHAIN_PREFIX"),
+    // 설정 파일로는 받지 않는다: 바깥 샌드박스가 실제로 있는지는 감싸서 실행한 쪽만 안다.
+    externalSandbox: processEnv.EVOROUTE_EXTERNAL_SANDBOX === "1",
     userHome,
     protectedPaths: (env.EVOROUTE_PROTECTED_PATHS ?? "").split(path.delimiter).filter(Boolean).map((file) => path.resolve(file)),
     dbPath: path.join(home, "evoroute.db"),

@@ -14,6 +14,8 @@ export class GoogleError extends Error {
 
 export interface GoogleOAuthOptions {
   db: Db;
+  /** 키체인 서비스 이름. 기본 evoroute-google */
+  vaultService?: string;
   fetch?: typeof fetch;
   get?: (service: string, account: string) => Promise<VaultGetResult>;
   set?: (service: string, account: string, value: string) => Promise<VaultMutateResult>;
@@ -48,11 +50,14 @@ export class GoogleOAuth {
   private access: { value: string; expiresAt: number } | null = null;
   private disabled = false;
   private refreshing: Promise<string> | null = null;
-  constructor(private readonly options: GoogleOAuthOptions) {}
+  private readonly service: string;
+  constructor(private readonly options: GoogleOAuthOptions) {
+    this.service = options.vaultService ?? GOOGLE_VAULT_SERVICE;
+  }
 
   private async secret(account: string): Promise<string> {
     let result: VaultGetResult;
-    try { result = await (this.options.get ?? vaultGet)(GOOGLE_VAULT_SERVICE, account); }
+    try { result = await (this.options.get ?? vaultGet)(this.service, account); }
     catch { throw new GoogleError("missing_secret"); }
     if (!result.ok) throw new GoogleError("missing_secret");
     return result.value;
@@ -124,20 +129,20 @@ export class GoogleOAuth {
   }
 
   async cursor(): Promise<string | null> {
-    try { const r = await (this.options.get ?? vaultGet)(GOOGLE_VAULT_SERVICE, "gmail-history-id"); return r.ok ? r.value : null; }
+    try { const r = await (this.options.get ?? vaultGet)(this.service, "gmail-history-id"); return r.ok ? r.value : null; }
     catch { return null; }
   }
   async saveCursor(value: string): Promise<void> {
     if (!/^\d{1,30}$/.test(value)) throw new GoogleError("invalid_response");
     let r: VaultMutateResult;
-    try { r = await (this.options.set ?? vaultSet)(GOOGLE_VAULT_SERVICE, "gmail-history-id", value); }
+    try { r = await (this.options.set ?? vaultSet)(this.service, "gmail-history-id", value); }
     catch { throw new GoogleError("vault_error"); }
     if (!r.ok) throw new GoogleError("vault_error");
   }
 
   async seenBillingIds(): Promise<string[]> {
     try {
-      const r = await (this.options.get ?? vaultGet)(GOOGLE_VAULT_SERVICE, "gmail-billing-seen-ids");
+      const r = await (this.options.get ?? vaultGet)(this.service, "gmail-billing-seen-ids");
       if (!r.ok) return [];
       const ids: unknown = JSON.parse(r.value);
       return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)).slice(-100) : [];
@@ -146,7 +151,7 @@ export class GoogleOAuth {
 
   async saveSeenBillingIds(ids: string[]): Promise<void> {
     let r: VaultMutateResult;
-    try { r = await (this.options.set ?? vaultSet)(GOOGLE_VAULT_SERVICE, "gmail-billing-seen-ids", JSON.stringify(ids.slice(-100))); }
+    try { r = await (this.options.set ?? vaultSet)(this.service, "gmail-billing-seen-ids", JSON.stringify(ids.slice(-100))); }
     catch { throw new GoogleError("vault_error"); }
     if (!r.ok) throw new GoogleError("vault_error");
   }

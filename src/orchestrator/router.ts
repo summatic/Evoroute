@@ -44,7 +44,8 @@ export function ruleRoute(text: string): { name: CapabilityName; input: Record<s
 
 export class LadderOrchestrator implements Orchestrator {
   constructor(private readonly ctx: CapabilityContext, private readonly ladder: readonly string[],
-    private readonly adapter: (agent: string, model: string | null, input: OrchestratorInput) => Promise<OrchestratorPlan> = cliDecide,
+    private readonly adapter: (agent: string, model: string | null, input: OrchestratorInput) => Promise<OrchestratorPlan> =
+      (agent, model, input) => cliDecide(agent, model, input, ctx.runner.cfg),
     private readonly now: () => number = Date.now) {}
   async decide(input: OrchestratorInput): Promise<OrchestratorPlan> {
     // CLI agent profiles can still read files. Never pass untrusted read data to them.

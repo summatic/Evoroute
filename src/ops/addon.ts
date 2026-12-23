@@ -1,3 +1,4 @@
+import { keychainService } from "../config.js";
 import type { DaemonAddon } from "../daemon/daemon.js";
 import { fireDueReminders } from "../reminders/store.js";
 import { recoverMemoryEffects } from "../memory/apply.js";
@@ -233,7 +234,7 @@ export function opsAddon(runner: Runner, log: (line: string) => void, o: OpsAddo
     start(ctx) {
       stopped = false;
       abortController = new AbortController();
-      googleWrites = new GoogleWritePoller(runner.db, { log: safeLog, now, signal: abortController.signal, shouldContinue: canContinue });
+      googleWrites = new GoogleWritePoller(runner.db, { vaultService: keychainService(runner.cfg, "google"), log: safeLog, now, signal: abortController.signal, shouldContinue: canContinue });
       wakeFn = ctx.wake;
       isIdleFn = ctx.isIdle ?? (() => true);
       holdsLeaseFn = ctx.holdsLease ?? (() => true);

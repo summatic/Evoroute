@@ -14,6 +14,8 @@ export interface GroqSttOptions {
   language?: string;
   timeoutMs?: number;
   fetch?: typeof fetch;
+  /** 키체인 서비스 이름. 기본 evoroute-groq */
+  vaultService?: string;
   getKey?: () => Promise<VaultGetResult>;
 }
 
@@ -24,7 +26,7 @@ export class GroqWhisperAdapter implements SttAdapter {
   async transcribe(input: { buffer: Buffer; mimeType: string; filename: string; language?: string }): Promise<{ text: string; provider: string }> {
     if (input.buffer.length > MAX_INGRESS_BYTES) throw new SttError("too_large");
     let key: VaultGetResult;
-    try { key = await (this.options.getKey ?? (() => vaultGet("evoroute-groq", "api-key")))(); }
+    try { key = await (this.options.getKey ?? (() => vaultGet(this.options.vaultService ?? "evoroute-groq", "api-key")))(); }
     catch { throw new SttError("missing_key"); }
     if (!key.ok) throw new SttError("missing_key");
     const form = new FormData();
