@@ -154,6 +154,7 @@ evoroute cancel m_20261207_0003
 | `POST /api/sms/ingest` · `GET /api/sms/outbox` · `POST /api/sms/outbox/:id/start\|result` | 토큰만 | `imsg-bridge` 전용 수집·승인 답장 큐 API(`Authorization: Bearer`만 허용, 대시보드 세션은 403 차단) |
 | `GET /api/routing/decisions?cursor=&limit=` | 읽기 | `route_decisions`(최근 것부터). 표에 지금 있는 열을 그대로 보내며 `*_json` 열은 객체로 풀고 키에서 `_json`을 뗍니다. `columns`, 결정 방식별 수, 폴백 비율 |
 | `GET /api/agents/health` | 읽기 | `agent_health`(쿨다운·사용 불가)와 최근 `quota_events` 20개 |
+| `POST /api/agents/:agent/probe` | 쓰기 | `claude`·`codex`·`agy` 중 하나만 `doctor --probe`와 같은 방법으로 다시 확인합니다. 로그인한 뒤 사용 불가 표시를 풀 때 씁니다. `{agent, version, state, failure, reason, streak}` |
 | `GET /api/session` | 읽기 | 쿠키 세션이면 `{kind: "session", csrf, expires_at}`, 토큰이면 `{kind: "token"}` |
 | `POST /api/missions` | 쓰기 | `{workflow, inputs?, agents?, version?, title?, source?: "web"\|"slack", slack?: {channel, thread_ts, user}}` → 201 `{id, status: "queued", position}` |
 | `POST /api/missions/:id/cancel` | 쓰기 | 200 `canceled` 또는 202 `cancel_requested`, 끝난 미션은 409 |

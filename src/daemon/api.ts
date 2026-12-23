@@ -1,6 +1,8 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { REAL_AGENTS } from "../adapters/index.js";
 import type { Db } from "../db/db.js";
+import { probeAvailability } from "../doctor.js";
 import { decideInteraction } from "../interactions/decide.js";
 import { runFile } from "../runner/files.js";
 import type { Runner } from "../runner/runner.js";
@@ -242,6 +244,7 @@ export class ApiServer {
     if (p === "/api/sms/outbox") return this.only(method, "GET", () => this.smsOutbox(req, res, auth, q));
     if ((r = m(/^\/api\/sms\/outbox\/([^/]+)\/start$/))) { const id = decodeId(r[1]!); return this.only(method, "POST", () => this.smsStart(req, res, auth, id)); }
     if ((r = m(/^\/api\/sms\/outbox\/([^/]+)\/result$/))) { const id = decodeId(r[1]!); return this.only(method, "POST", () => this.smsResult(req, res, auth, id)); }
+    if ((r = m(/^\/api\/agents\/([^/]+)\/probe$/))) { const agent = decodeId(r[1]!); return this.only(method, "POST", () => this.probe(req, res, agent)); }
     if (p === "/api/agents/health") return this.only(method, "GET", () => send(res, 200, agentHealth(this.db)));
     if ((r = m(/^\/api\/workflows\/([^/]+)\/(\d{1,9})$/))) {
       const id = decodeId(r[1]!);
@@ -347,6 +350,14 @@ export class ApiServer {
     } catch {
       throw new HttpError(400, "bad_json", "본문이 올바른 JSON이 아닙니다");
     }
+  }
+
+  /** 에이전트 하나를 짧은 one-shot으로 다시 확인한다(`doctor --probe`와 같은 경로). 로그인한 뒤 비가용 표시를 푸는 데 쓴다. */
+  private async probe(req: http.IncomingMessage, res: http.ServerResponse, agent: string): Promise<void> {
+    await this.readJson(req);
+    if (!(REAL_AGENTS as readonly string[]).includes(agent)) throw new HttpError(404, "not_found", `에이전트 없음: ${agent}`);
+    const [result] = await probeAvailability(this.o.runner.cfg, [agent]);
+    send(res, 200, result);
   }
 
   private health(res: http.ServerResponse): void {

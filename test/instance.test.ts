@@ -3,9 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { ApiServer } from "../src/daemon/api.js";
 import { codex } from "../src/adapters/codex.js";
 import { keychainService, loadConfig } from "../src/config.js";
 import { restoreConfig, snapshotConfig } from "../src/runner/config-guard.js";
+import { candidateHealth, markSignInUnavailable } from "../src/runner/quota.js";
 import { agentEnvironment } from "../src/runner/agent-env.js";
 import { readSlackTokens } from "../src/slack/tokens.js";
 import { makeRunner, waitFor } from "./helpers.js";
@@ -96,4 +98,35 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s|%s"}}
   const started = runner.start({ agent: "codex", prompt: "x", timeoutMs: 20_000 });
   await waitFor(() => fs.existsSync(path.join(started.runDir, "exit.json")), 15_000);
   assert.match(fs.readFileSync(path.join(started.runDir, "stream.jsonl"), "utf8"), /"\/work\/codex\|\/work\/claude"/);
+});
+
+test("로그인한 뒤 에이전트 하나만 다시 확인해 비가용 표시를 푼다", async (t) => {
+  const bin = homeWith(t);
+  fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh
+[ "$1" = --version ] && echo 1.2.3 && exit
+cat >/dev/null
+[ -e "$CLAUDE_CONFIG_DIR/login" ] || { echo "authentication required" >&2; exit 1; }
+echo '{"type":"result","subtype":"success","result":"ok"}'
+`, { mode: 0o700 });
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${previous}`;
+  t.after(() => { process.env.PATH = previous; });
+  const account = homeWith(t);
+  const { runner, cleanup } = makeRunner("probe", { EVOROUTE_CLAUDE_CONFIG_DIR: account });
+  const token = "a".repeat(64);
+  const api = new ApiServer({ runner, token, version: "0", port: 0 });
+  const port = await api.listen();
+  t.after(async () => { await api.close(); cleanup(); });
+  const probe = (agent: string, headers: Record<string, string> = { "x-evoroute-token": token }) =>
+    fetch(`http://127.0.0.1:${port}/api/agents/${agent}/probe`, { method: "POST", headers });
+  const unavailable = () => candidateHealth(runner.db, "claude", null, {}, Date.now()).unavailable;
+
+  markSignInUnavailable(runner.db, "claude", Date.now());
+  assert.equal((await probe("claude", {})).status, 401);
+  assert.equal((await probe("fake")).status, 404);
+  assert.equal((await (await probe("claude")).json() as { failure: string }).failure, "sign_in");
+  assert.equal(unavailable(), true);
+  fs.writeFileSync(path.join(account, "login"), "");
+  assert.equal((await (await probe("claude")).json() as { state: string }).state, "ok");
+  assert.equal(unavailable(), false);
 });
