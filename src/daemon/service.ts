@@ -129,7 +129,7 @@ export function getMission(db: Db, id: string) {
   if (!m) return null;
   const steps = db.prepare(`SELECT step_id, kind, depends_on, depth, status, attempts_used, final_attempt_id, output_summary, started_at, finished_at, workspace
       FROM step_runs WHERE mission_id=? ORDER BY depth, rowid`).all(id) as Record<string, unknown>[];
-  const attempts = db.prepare(`SELECT id, step_id, seq, agent, model, model_resolved, reason, status, fail_class, fail_signature, exit_code, workspace, tmux_target, run_dir,
+  const attempts = db.prepare(`SELECT id, step_id, seq, agent, model, effort, model_resolved, reason, status, fail_class, fail_signature, exit_code, workspace, tmux_target, run_dir,
       collected_at, started_at, finished_at, handoff_md, route_decision_id FROM attempts WHERE mission_id=? ORDER BY step_id, seq`).all(id) as Record<string, unknown>[];
   const verifications = db.prepare(`SELECT v.attempt_id, v.idx, v.type, v.verdict, v.evidence, v.reruns, v.created_at FROM verifications v
       JOIN attempts a ON a.id=v.attempt_id WHERE a.mission_id=? ORDER BY v.attempt_id, v.idx`).all(id) as Record<string, unknown>[];

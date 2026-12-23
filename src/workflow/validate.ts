@@ -44,7 +44,7 @@ const STEP_KEYS = [
   // output 스키마 강제는 후속 단계에서 한다.
   "output", "workspace",
 ];
-const ROUTE_KEYS = ["agent", "model", "prefer", "capability", "tier"];
+const ROUTE_KEYS = ["agent", "model", "effort", "prefer", "capability", "tier"];
 const OUTPUT_KEYS = ["format", "schema"];
 const VERIFY_KEYS: Record<string, string[]> = {
   exit_code: ["type"],
@@ -689,6 +689,8 @@ export function validateWorkflow(src: WorkflowSource, settings: Limits = DEFAULT
     if (route.agent !== undefined && !agent) c.err(`${label}.route.agent`, `에이전트 이름이 필요합니다 (가능: ${KNOWN_AGENTS.join(", ")})`);
     const model = typeof route.model === "string" && /^[\w./:-]{1,128}$/.test(route.model) ? route.model : undefined;
     if (route.model !== undefined && (!model || !agent)) c.err(`${label}.route.model`, "route.agent와 함께 모델 이름을 지정해야 합니다");
+    const effort = typeof route.effort === "string" && /^[a-z]{1,16}$/.test(route.effort) ? route.effort : undefined;
+    if (route.effort !== undefined && (!effort || !agent)) c.err(`${label}.route.effort`, "route.agent와 함께 영문 소문자 강도(예: low, medium, high)를 지정해야 합니다");
     const capability = c.strList(`${label}.route.capability`, route.capability);
     const tier = route.tier === "low" || route.tier === "mid" || route.tier === "high" ? route.tier : undefined;
     if (route.tier !== undefined && !tier) c.err(`${label}.route.tier`, "low | mid | high 중 하나여야 합니다");
@@ -795,6 +797,7 @@ export function validateWorkflow(src: WorkflowSource, settings: Limits = DEFAULT
         prefer,
         ...(agent ? { agent } : {}),
         ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
         ...(tier ? { tier } : {}),
         capability,
         retry: { ...defRetry, ...c.retry(`${label}.retry`, so.retry) },

@@ -97,6 +97,8 @@ export interface StepDef {
   prefer: string[];
   agent?: string;
   model?: string;
+  /** 에이전트에 그대로 넘기는 추론 강도(claude --effort, codex model_reasoning_effort) */
+  effort?: string;
   tier?: Tier;
   capability: string[];
   retry: RetrySpec;
