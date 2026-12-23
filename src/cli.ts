@@ -32,6 +32,7 @@
  *               /evo sms reply로 승인된 답장만 osascript로 보낸다. --check는 chat.db를 열어 보고 끝난다(권한 확인)
  *   evoroute vault set|check|delete <service> <account>
  *               macOS 로그인 키체인 금고 관리(set은 프롬프트/stdin만 허용, check는 존재·비어있지 않음만 출력, get 금지)
+ *   evoroute --version
  *   evoroute doctor [--probe]   환경·CLI 버전 점검. --probe는 짧은 one-shot으로 가용성을 기록
  *   evoroute exec --spec <파일>  (내부용) tmux 창 안에서 도는 실행 래퍼
  */
@@ -87,6 +88,9 @@ async function main(argv: string[]): Promise<number> {
       return cmdVault(rest);
     case "doctor":
       return cmdDoctor(rest);
+    case "--version":
+      console.log((await import("./daemon/daemon.js")).VERSION);
+      return 0;
     case undefined:
     case "-h":
     case "--help":
