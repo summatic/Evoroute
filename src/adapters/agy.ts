@@ -51,12 +51,15 @@ export const agy: Adapter = {
         errorText: files.stderr?.slice(-2000),
       };
     }
-    const ok = r.status === "SUCCESS";
+    const finalText = String(r.response ?? "").trim();
+    // 권한이 거부되면 agy는 거기서 끝내면서도 종료 코드 0과 SUCCESS를 낸다(1.5.30).
+    const denied = finalText === "" && Array.isArray(r.denied_actions) && r.denied_actions.length > 0;
+    const ok = r.status === "SUCCESS" && !denied;
     const err = typeof r.error === "string" ? r.error : undefined;
-    const hint = ok ? undefined : patterns.classify(err, files.stderr);
+    const hint = ok ? undefined : denied ? "permission" : patterns.classify(err, files.stderr);
     return {
       ok,
-      finalText: String(r.response ?? "").trim(),
+      finalText,
       sessionRef: (r.conversation_id as string | undefined) || undefined,
       providerUsage: { source: "agy.result", usage: r.usage, num_turns: r.num_turns, duration_seconds: r.duration_seconds },
       hint,

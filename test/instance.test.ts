@@ -83,6 +83,17 @@ test("바깥 샌드박스 안에서는 Antigravity 자체 샌드박스를 켜지
   }
 });
 
+test("Antigravity가 권한 거부로 답 없이 끝나면 SUCCESS여도 permission 실패다", () => {
+  const parse = (response: string) => agy.parse(JSON.stringify({
+    event: "result",
+    result: { status: "SUCCESS", response, denied_actions: [{ action: "command" }] },
+  }), { stderr: "" });
+  const refused = parse("");
+  assert.equal(refused.ok, false);
+  assert.equal(refused.hint, "permission");
+  assert.equal(parse("답").ok, true);
+});
+
 test("설정 변조 검사는 지정한 계정 폴더를 지키고, 바깥 샌드박스면 사람이 함께 쓰는 설정을 되돌리지 않는다", (t) => {
   for (const external of [false, true]) {
     const codexHome = homeWith(t);

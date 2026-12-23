@@ -129,7 +129,7 @@ evoroute cancel m_20261207_0003
 | 없음 | `EVOROUTE_EXTERNAL_SANDBOX=1` | evoroute 전체를 이미 `sandbox-exec` 등으로 감싸 실행할 때 켭니다 |
 
 - 셸에서 물려받은 `CLAUDE_CONFIG_DIR`·`CODEX_HOME`은 전과 같이 미션 실행에 쓰지 않습니다. Antigravity는 계정 폴더를 바꿀 수 없어 인스턴스가 같은 로그인을 씁니다.
-- `EVOROUTE_EXTERNAL_SANDBOX=1`이면 Codex를 `-s danger-full-access`로 실행합니다. macOS는 샌드박스 안에서 샌드박스를 또 켜지 못하기 때문입니다. 파일 제한은 바깥 샌드박스가 맡으며, **Codex의 `read-only`는 강제되지 않습니다**. Antigravity도 `enableTerminalSandbox`를 끄고 실행하며, `full`은 자체 샌드박스를 켜는 `auto` 대신 `accept-edits`로 실행합니다. 원본을 지켜야 하는 읽기 전용 작업에는 `claude`·`agy`를 쓰거나 `clone` 작업 폴더를 쓰세요. 이 값을 켜면 계정 폴더의 설정 파일을 변조 검사에서 뺍니다. 같은 폴더를 쓰는 대화형 CLI가 설정을 바꿀 수 있기 때문입니다. 바깥 샌드박스가 있는지는 감싸서 실행한 쪽만 알 수 있어 설정 파일로는 받지 않습니다.
+- `EVOROUTE_EXTERNAL_SANDBOX=1`이면 Codex를 `-s danger-full-access`로 실행합니다. macOS는 샌드박스 안에서 샌드박스를 또 켜지 못하기 때문입니다. 파일 제한은 바깥 샌드박스가 맡으며, **Codex의 `read-only`는 강제되지 않습니다**. Antigravity는 `permissions.allow` 규칙이 없는 셸 명령을 거부하고 끝냅니다(1.5.30, macOS에서 확인). Antigravity도 `enableTerminalSandbox`를 끄고 실행하며, `full`은 자체 샌드박스를 켜는 `auto` 대신 `accept-edits`로 실행합니다. 원본을 지켜야 하는 읽기 전용 작업에는 `claude`·`agy`를 쓰거나 `clone` 작업 폴더를 쓰세요. 이 값을 켜면 계정 폴더의 설정 파일을 변조 검사에서 뺍니다. 같은 폴더를 쓰는 대화형 CLI가 설정을 바꿀 수 있기 때문입니다. 바깥 샌드박스가 있는지는 감싸서 실행한 쪽만 알 수 있어 설정 파일로는 받지 않습니다.
 
 ### 로컬 HTTP API (설계 8.2)
 
@@ -438,7 +438,7 @@ node dist/eval/ops-eval.js --json     # 기계 판독용 JSON 보고서 출력
 | 정체 | stall_minutes는 resume 이전 로그 mtime을 사용해 정체 attempt를 중단한다 |
 | 미션 경과 시간 | max_wall_minutes는 실행권을 유지한 채 C-c로 attempt를 멈추고 aborted_limit로 닫는다 |
 | 검증 명령 재실행 | 검증: command는 실패하면 1회 다시 돌리고, file_exists·미지원 종류(skipped)도 기록한다 |
-| 권한 거부 반복 | Claude 결과의 권한 거부 3회는 종료 코드가 0이어도 permission 실패다 |
+| 권한 거부 반복 | Claude 결과의 권한 거부 3회, Antigravity가 권한 거부로 답 없이 끝난 결과는 종료 코드가 0이어도 permission 실패다 |
 | 동시 실행 | 두 미션이 겹쳐도 검증이 끝날 때까지 다른 attempt를 시작하지 않는다 |
 | 라우팅과 한도 | `test/routing.test.ts`, `test/engine.test.ts`에서 후보 선택, 결정 기록, 쿨다운 전환과 대기 상한을 검증합니다. `test/doctor.test.ts`는 가짜 CLI로 probe 가용성과 오류 패턴을 확인합니다. |
 | 시간당 신규 미션 | 롤링 한 시간의 일곱 번째 미션은 접수 전에 거부한다 |
