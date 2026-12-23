@@ -4,6 +4,7 @@ import { REAL_AGENTS } from "../adapters/index.js";
 import type { Db } from "../db/db.js";
 import { probeAvailability } from "../doctor.js";
 import { decideInteraction } from "../interactions/decide.js";
+import { deleteUserSchedule, saveUserSchedule, type UserScheduleResult } from "../ops/user-schedules.js";
 import { runFile } from "../runner/files.js";
 import type { Runner } from "../runner/runner.js";
 import { tokenMatches } from "./auth.js";
@@ -206,7 +207,17 @@ export class ApiServer {
         ),
       );
     }
-    if (p === "/api/schedules") return this.only(method, "GET", () => send(res, 200, listSchedules(this.db)));
+    if (p === "/api/schedules") {
+      if (method === "GET") return send(res, 200, listSchedules(this.db));
+      if (method === "POST") return this.saveSchedule(req, res, null);
+      throw new HttpError(405, "method_not_allowed", "GET 또는 POST만 받습니다");
+    }
+    if ((r = m(/^\/api\/schedules\/([^/]+)$/))) {
+      const id = decodeId(r[1]!);
+      if (method === "PUT") return this.saveSchedule(req, res, id);
+      if (method === "DELETE") return this.scheduleResult(res, deleteUserSchedule(this.db, id), 200);
+      throw new HttpError(405, "method_not_allowed", "PUT 또는 DELETE만 받습니다");
+    }
     if (p === "/api/sms") {
       return this.only(method, "GET", () =>
         this.query(() =>
@@ -374,6 +385,17 @@ export class ApiServer {
     }
     this.o.onSubmitted?.();
     send(res, 201, { id: r.missionId, status: "queued", position: r.position, bundle_id: r.bundleId });
+  }
+
+  private async saveSchedule(req: http.IncomingMessage, res: http.ServerResponse, id: string | null): Promise<void> {
+    const body = await this.readJson(req);
+    this.scheduleResult(res, saveUserSchedule(this.o.runner, body, id), id === null ? 201 : 200);
+  }
+
+  private scheduleResult(res: http.ServerResponse, r: UserScheduleResult, okStatus: number): void {
+    if (r.ok) return send(res, okStatus, { id: r.id });
+    const status = { invalid: 422, not_found: 404, running: 409, limit: 429 }[r.code];
+    send(res, status, { error: r.code, message: r.errors.join("\n"), errors: r.errors });
   }
 
   private async cancel(req: http.IncomingMessage, res: http.ServerResponse, id: string): Promise<void> {

@@ -155,20 +155,20 @@ export class Engine {
     return `단계 ${step.id}: full에는 full_reason, scratch 또는 copy, allow_full(config.json) 또는 EVOROUTE_ALLOW_FULL=1이 필요합니다`;
   }
 
-  /** 입력을 검사하고 미션·정책 묶음·단계 행을 만든다. 실행은 runMission. */
-  startMission(workflowId: string, given: Record<string, string>, o: StartOptions = {}): { ok: true; missionId: string; bundleId: string; queued: boolean } | { ok: false; errors: string[] } {
+  /** 접수 전 검사: 정의·입력·권한·사다리. 한도와 대기열은 보지 않는다(예약을 저장할 때도 쓴다). */
+  checkMission(workflowId: string, given: Record<string, string>, o: Pick<StartOptions, "agents" | "version"> = {}) {
     const wf = loadWorkflow(this.db, workflowId, o.version, this.runner.cfg.limits);
     const r = resolveInputs(wf.def, given);
-    if (!r.ok) return r;
+    if (!r.ok) return { ok: false as const, errors: r.errors };
     const denied = wf.def.steps.flatMap((step) => {
       const why = this.fullDenied(wf.def, step);
       return why ? [why] : [];
     });
-    if (denied.length) return { ok: false, errors: denied };
+    if (denied.length) return { ok: false as const, errors: denied };
     try {
       workspaceInput(wf.def, r.inputs);
     } catch (e) {
-      return { ok: false, errors: [(e as Error).message] };
+      return { ok: false as const, errors: [(e as Error).message] };
     }
     const rawLadder = o.agents?.length ? o.agents : (this.opts.ladder ?? this.runner.cfg.ladder);
     const ladder: string[] = [];
@@ -194,14 +194,22 @@ export class Engine {
         ladderSpecs.push(spec);
       }
     }
-    if (ladder.length === 0 && bad.length === 0) return { ok: false, errors: ["agents: 사다리가 비어 있습니다"] };
+    if (ladder.length === 0 && bad.length === 0) return { ok: false as const, errors: ["agents: 사다리가 비어 있습니다"] };
     for (const step of wf.def.steps) {
       if (step.agent && !ladderSpecs.some((s) => s.agent === step.agent && (!step.model || s.model === null || s.model === step.model))) {
         const label = step.model ? `${step.agent}/${step.model}` : step.agent;
         bad.push(`단계 ${step.id}.route.agent: '${label}'가 미션 사다리에 없습니다`);
       }
     }
-    if (bad.length) return { ok: false, errors: bad };
+    if (bad.length) return { ok: false as const, errors: bad };
+    return { ok: true as const, wf, inputs: r.inputs, ladder };
+  }
+
+  /** 입력을 검사하고 미션·정책 묶음·단계 행을 만든다. 실행은 runMission. */
+  startMission(workflowId: string, given: Record<string, string>, o: StartOptions = {}): { ok: true; missionId: string; bundleId: string; queued: boolean } | { ok: false; errors: string[] } {
+    const checked = this.checkMission(workflowId, given, o);
+    if (!checked.ok) return checked;
+    const { wf, inputs, ladder } = checked;
     return tx(this.db, () => {
       const now = Date.now();
       const blocked = admissionError(this.db, this.runner.cfg, effectiveLimits(this.runner.cfg.limits, wf.def.limits), now);
@@ -217,14 +225,14 @@ export class Engine {
         missionId,
         type: "mission.created",
         source: "engine",
-        data: { workflow: wf.def.id, version: wf.def.version, inputs: r.inputs, bundleId, ladder, source, queued },
+        data: { workflow: wf.def.id, version: wf.def.version, inputs, bundleId, ladder, source, queued },
       });
       this.db
         .prepare(
           `INSERT INTO missions (id, workflow_id, workflow_ver, title, inputs_json, status, source, slack_channel, slack_thread_ts, requested_by, bundle_id, created_at, started_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
-        .run(missionId, wf.def.id, wf.def.version, o.title ?? `${wf.def.id} v${wf.def.version}`, JSON.stringify(r.inputs), queued ? "queued" : "running", source,
+        .run(missionId, wf.def.id, wf.def.version, o.title ?? `${wf.def.id} v${wf.def.version}`, JSON.stringify(inputs), queued ? "queued" : "running", source,
           o.slack?.channel ?? null, o.slack?.threadTs ?? null, o.slack?.user ?? null, bundleId, now, queued ? null : now);
       const ins = this.db.prepare(
         "INSERT INTO step_runs (mission_id, step_id, kind, depends_on, depth, status) VALUES (?,?,?,?,?,'pending')",

@@ -261,8 +261,8 @@ describe("v11 승인 외부 효과 이행 (v10 fixture)", () => {
       const db = openDb(file);
       const t1 = Date.now();
       try {
-        assert.equal(SCHEMA_VERSION, 11);
-        assert.equal(userVersion(db), 11);
+        assert.equal(SCHEMA_VERSION, 12);
+        assert.equal(userVersion(db), SCHEMA_VERSION);
         assert.deepEqual(maskMigrationTime(effects(db), t0, t1), EXPECTED);
         assert.deepEqual(legacySnapshot(db), before, "events·memory_writes·memory_failures·interactions는 그대로 남는다");
         assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -304,10 +304,10 @@ describe("v11 승인 외부 효과 이행 (v10 fixture)", () => {
       raw.close();
       for (const c of children) {
         assert.deepEqual([c.code, stripNodeWarnings(c.err).trim()], [0, ""]);
-        assert.match(c.out, new RegExp(`^(at-lock\\n)+opened 11 ${EXPECTED.length}\\n$`), "잠금 앞에서 기다린 뒤 v11로 열린다");
+        assert.match(c.out, new RegExp(`^(at-lock\\n)+opened ${SCHEMA_VERSION} ${EXPECTED.length}\\n$`), "잠금 앞에서 기다린 뒤 최신 버전으로 열린다");
       }
       inspectRaw(file, (db) => {
-        assert.equal(userVersion(db), 11);
+        assert.equal(userVersion(db), SCHEMA_VERSION);
         assert.deepEqual(maskMigrationTime(effects(db), t0, t1), EXPECTED);
         assert.deepEqual(legacySnapshot(db), before);
         assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -334,7 +334,7 @@ describe("v11 승인 외부 효과 이행 (v10 fixture)", () => {
       raw.close();
       const db = openDb(file);
       try {
-        assert.equal(userVersion(db), 11);
+        assert.equal(userVersion(db), SCHEMA_VERSION);
         assert.equal(effects(db).length, EXPECTED.length);
       } finally {
         db.close();

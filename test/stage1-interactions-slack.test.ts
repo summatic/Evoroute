@@ -257,7 +257,7 @@ describe("stage1 DB v7: interactions 마이그레이션 및 만료·원자적 �
     const db = openDb(dbPath);
     t.after(() => db.close());
     assert.equal((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 11);
+    assert.equal(SCHEMA_VERSION, 12);
     assert.equal((db.prepare("SELECT count(*) AS n FROM missions").get() as { n: number }).n, 1);
     assert.equal((db.prepare("SELECT count(*) AS n FROM sms_messages").get() as { n: number }).n, 1);
     assert.equal((db.prepare("SELECT count(*) AS n FROM ops_alerts").get() as { n: number }).n, 1);

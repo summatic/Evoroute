@@ -11,13 +11,14 @@ import { buildBriefing } from "./briefing.js";
 import { collectGoogleBriefing, type GoogleBriefingSections } from "../google/briefing.js";
 import { nextRunTime } from "./cron.js";
 import { cleanOpsText } from "./redact.js";
+import { allSchedules, isUserSchedule, userSchedule } from "./user-schedules.js";
 
 /**
  * 내장 경량 스케줄러(mission-8 ops-scheduler).
  *
  * 신뢰 경계·원자성·비밀 보호
  *  - 실행 정의(kind·command·workflow·inputs·agents·timing·silent_token·notify)는 데몬 시작 시 확정한
- *    runner.cfg.schedules만 신뢰한다. DB schedules 표는 상태·시각 추적용이며 DB spec_json의 명령을 신뢰해 실행하지 않는다.
+ *    runner.cfg.schedules와, API로 만든 workflow 전용 예약(user-schedules.ts)만 신뢰한다. DB schedules 표는 상태·시각 추적용이며 DB spec_json의 명령을 신뢰해 실행하지 않는다.
  *  - 조회 CLI(evoroute schedules)는 projectSchedules()로 읽기 전용 투영만 수행한다(DB 쓰기 없음).
  *  - 실행 전 단일 BEGIN IMMEDIATE 트랜잭션에서 (a) 정확한 데몬 lease token 확인, (b) 같은 스케줄의 살아 있는
  *    running 실행 부재 확인, (c) schedule_runs(status='running', slot_at, owner_pid/start/token) INSERT
@@ -59,6 +60,7 @@ export interface ScheduleRow {
   kind: ScheduleKind;
   cron: string | null;
   every_minutes: number | null;
+  run_at: number | null;
   jitter_sec: number;
   enabled: number;
   silent_token: string | null;
@@ -160,6 +162,10 @@ export function workflowRunPrefix(scheduleId: string, runId: string): string {
   return `[schedule:${scheduleId} run:${runId}]`;
 }
 
+function sameTiming(row: Pick<ScheduleRow, "cron" | "every_minutes" | "run_at" | "jitter_sec">, c: ScheduleConfig): boolean {
+  return row.cron === c.cron && row.every_minutes === c.everyMinutes && row.run_at === c.runAt && row.jitter_sec === c.jitterSec;
+}
+
 function specJsonOf(s: ScheduleConfig): string {
   const data: ScheduleSpecData = {
     command: s.command,
@@ -190,9 +196,7 @@ export function syncSchedules(db: Db, configs: readonly ScheduleConfig[], now = 
       !cur ||
       cur.name !== c.name ||
       cur.kind !== c.kind ||
-      cur.cron !== c.cron ||
-      cur.every_minutes !== c.everyMinutes ||
-      cur.jitter_sec !== c.jitterSec ||
+      !sameTiming(cur, c) ||
       cur.enabled !== en ||
       cur.silent_token !== c.silentToken ||
       cur.spec_json !== spec ||
@@ -223,32 +227,31 @@ export function syncSchedules(db: Db, configs: readonly ScheduleConfig[], now = 
         const en = c.enabled ? 1 : 0;
         const timingSame =
           cur !== undefined &&
-          cur.cron === c.cron &&
-          cur.every_minutes === c.everyMinutes &&
-          cur.jitter_sec === c.jitterSec &&
+          sameTiming(cur, c) &&
           cur.enabled === 1 &&
           cur.next_run_at !== null;
         const nextAt = !c.enabled
           ? null
           : timingSame
             ? cur.next_run_at
-            : nextRunTime({ cron: c.cron, everyMinutes: c.everyMinutes, jitterSec: c.jitterSec }, c.id, now, random);
+            : nextRunTime(c, c.id, now, random);
 
         db.prepare(`
-          INSERT INTO schedules (id, name, kind, cron, every_minutes, jitter_sec, enabled, silent_token, spec_json, next_run_at, updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?)
+          INSERT INTO schedules (id, name, kind, cron, every_minutes, run_at, jitter_sec, enabled, silent_token, spec_json, next_run_at, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET
             name = excluded.name,
             kind = excluded.kind,
             cron = excluded.cron,
             every_minutes = excluded.every_minutes,
+            run_at = excluded.run_at,
             jitter_sec = excluded.jitter_sec,
             enabled = excluded.enabled,
             silent_token = excluded.silent_token,
             spec_json = excluded.spec_json,
             next_run_at = excluded.next_run_at,
             updated_at = excluded.updated_at
-        `).run(c.id, c.name, c.kind, c.cron, c.everyMinutes, c.jitterSec, en, c.silentToken, spec, nextAt, now);
+        `).run(c.id, c.name, c.kind, c.cron, c.everyMinutes, c.runAt, c.jitterSec, en, c.silentToken, spec, nextAt, now);
       }
       for (const cur of current.values()) {
         if (!desired.has(cur.id) && (cur.enabled !== 0 || cur.next_run_at !== null)) {
@@ -274,22 +277,21 @@ export function projectSchedules(db: Db, configs: readonly ScheduleConfig[], now
     const cur = dbRows.get(c.id);
     const timingSame =
       cur !== undefined &&
-      cur.cron === c.cron &&
-      cur.every_minutes === c.everyMinutes &&
-      cur.jitter_sec === c.jitterSec &&
+      sameTiming(cur, c) &&
       cur.enabled === 1 &&
       cur.next_run_at !== null;
     const nextAt = !c.enabled
       ? null
       : timingSame
         ? cur.next_run_at
-        : nextRunTime({ cron: c.cron, everyMinutes: c.everyMinutes, jitterSec: c.jitterSec }, c.id, now, random);
+        : nextRunTime(c, c.id, now, random);
     out.push({
       id: c.id,
       name: c.name,
       kind: c.kind,
       cron: c.cron,
       every_minutes: c.everyMinutes,
+      run_at: c.runAt,
       jitter_sec: c.jitterSec,
       enabled: c.enabled ? 1 : 0,
       silent_token: c.silentToken,
@@ -650,16 +652,14 @@ function claimScheduleSlot(
     if (opts.leaseToken && !holdsDaemonLease(db, opts.leaseToken)) return null;
     if (opts.signal?.aborted || opts.shouldContinue?.() === false) return null;
 
-    const row = db.prepare("SELECT id, kind, cron, every_minutes, jitter_sec, enabled, next_run_at FROM schedules WHERE id=?").get(cfg.id) as
-      | { id: string; kind: ScheduleKind; cron: string | null; every_minutes: number | null; jitter_sec: number; enabled: number; next_run_at: number | null }
+    const row = db.prepare("SELECT id, kind, cron, every_minutes, run_at, jitter_sec, enabled, next_run_at FROM schedules WHERE id=?").get(cfg.id) as
+      | { id: string; kind: ScheduleKind; cron: string | null; every_minutes: number | null; run_at: number | null; jitter_sec: number; enabled: number; next_run_at: number | null }
       | undefined;
     if (
       !row ||
       row.enabled !== 1 ||
       row.kind !== cfg.kind ||
-      row.cron !== cfg.cron ||
-      row.every_minutes !== cfg.everyMinutes ||
-      row.jitter_sec !== cfg.jitterSec ||
+      !sameTiming(row, cfg) ||
       row.next_run_at === null ||
       row.next_run_at !== expectedSlotAt ||
       row.next_run_at > startedAt
@@ -671,7 +671,7 @@ function claimScheduleSlot(
     if (activeRun) return null;
 
     const nextAt = nextRunTime(
-      { cron: cfg.cron, everyMinutes: cfg.everyMinutes, jitterSec: cfg.jitterSec },
+      cfg,
       cfg.id,
       Math.max(expectedSlotAt, startedAt),
       opts.random,
@@ -720,7 +720,7 @@ function finalizeRun(
   random?: () => number,
 ): ScheduleRunOutcome {
   const nextAt = nextRunTime(
-    { cron: cfg.cron, everyMinutes: cfg.everyMinutes, jitterSec: cfg.jitterSec },
+    cfg,
     cfg.id,
     Math.max(claim.slotAt, claim.startedAt, result.finishedAt),
     random,
@@ -802,16 +802,14 @@ export async function executeSchedule(
     tx(runner.db, () => {
       if (opts.leaseToken && !holdsDaemonLease(runner.db, opts.leaseToken)) return;
       if (opts.signal?.aborted || opts.shouldContinue?.() === false) return;
-      const row = runner.db.prepare("SELECT kind, cron, every_minutes, jitter_sec, enabled, next_run_at FROM schedules WHERE id=?").get(cfg.id) as
-        | { kind: ScheduleKind; cron: string | null; every_minutes: number | null; jitter_sec: number; enabled: number; next_run_at: number | null }
+      const row = runner.db.prepare("SELECT kind, cron, every_minutes, run_at, jitter_sec, enabled, next_run_at FROM schedules WHERE id=?").get(cfg.id) as
+        | { kind: ScheduleKind; cron: string | null; every_minutes: number | null; run_at: number | null; jitter_sec: number; enabled: number; next_run_at: number | null }
         | undefined;
       if (
         !row ||
         row.enabled !== 1 ||
         row.kind !== cfg.kind ||
-        row.cron !== cfg.cron ||
-        row.every_minutes !== cfg.everyMinutes ||
-        row.jitter_sec !== cfg.jitterSec ||
+        !sameTiming(row, cfg) ||
         row.next_run_at === null ||
         row.next_run_at !== expectedSlotAt ||
         row.next_run_at > startedAt
@@ -825,7 +823,7 @@ export async function executeSchedule(
       const noticeText = !suppressed && cfg.notify ? report.text : null;
       const finishedAt = readClock(opts.now);
       const nextAt = nextRunTime(
-        { cron: cfg.cron, everyMinutes: cfg.everyMinutes, jitterSec: cfg.jitterSec },
+        cfg,
         cfg.id,
         Math.max(expectedSlotAt, startedAt, finishedAt),
         opts.random,
@@ -990,33 +988,32 @@ async function executeClaimed(
   }, opts.random);
 }
 
-/** next_run_at이 도래한 활성 스케줄을 신뢰된 runner.cfg.schedules 기준으로 실행한다. */
+/** next_run_at이 도래한 활성 스케줄을 신뢰된 정의(runner.cfg.schedules와 API 예약) 기준으로 실행한다. */
 export async function runDueSchedules(runner: Runner, opts: SchedulerRunOptions = {}): Promise<ScheduleRunOutcome[]> {
   if (opts.signal?.aborted || opts.shouldContinue?.() === false) return [];
-  const trustedById = new Map(runner.cfg.schedules.filter((s) => s.enabled).map((s) => [s.id, s]));
+  const trustedById = new Map(allSchedules(runner).filter((s) => s.enabled).map((s) => [s.id, s]));
   if (trustedById.size === 0) return [];
 
   const checkNow = readClock(opts.now);
   const due = runner.db.prepare(`
-    SELECT id, kind, cron, every_minutes, jitter_sec, next_run_at FROM schedules
+    SELECT id, kind, cron, every_minutes, run_at, jitter_sec, next_run_at FROM schedules
     WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
     ORDER BY next_run_at ASC, id ASC
-  `).all(checkNow) as { id: string; kind: ScheduleKind; cron: string | null; every_minutes: number | null; jitter_sec: number; next_run_at: number }[];
+  `).all(checkNow) as { id: string; kind: ScheduleKind; cron: string | null; every_minutes: number | null; run_at: number | null; jitter_sec: number; next_run_at: number }[];
 
   const outcomes: ScheduleRunOutcome[] = [];
   const inFlight = opts.inFlight ?? new Set<string>();
   const errors: { scheduleId: string; error: unknown }[] = [];
   for (const row of due) {
     if (opts.signal?.aborted || opts.shouldContinue?.() === false) break;
-    const cfg = trustedById.get(row.id);
-    // DB 행이 신뢰된 runner.cfg.schedules와 다르면(미등록·비활성·kind/timing 불일치) 실행하지 않는다.
+    // 앞선 스크립트를 기다리는 동안 API로 바뀌거나 지워졌을 수 있어 API 예약은 실행 직전에 다시 읽는다.
+    const cfg = isUserSchedule(row.id) ? userSchedule(runner.db, row.id) : trustedById.get(row.id);
+    // DB 행이 신뢰된 정의와 다르면(미등록·비활성·kind/timing 불일치) 실행하지 않는다.
     if (
       !cfg ||
       !cfg.enabled ||
       cfg.kind !== row.kind ||
-      cfg.cron !== row.cron ||
-      cfg.everyMinutes !== row.every_minutes ||
-      cfg.jitterSec !== row.jitter_sec
+      !sameTiming(row, cfg)
     ) continue;
     if (inFlight.has(cfg.id)) continue;
     inFlight.add(cfg.id);
