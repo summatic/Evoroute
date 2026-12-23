@@ -9,6 +9,12 @@ const PROFILE_ARGS = {
   full: ["--mode", "auto"],
 } satisfies Record<PermissionProfile, string[]>;
 
+/** auto 모드는 자체 샌드박스를 켜므로 바깥 샌드박스 안에서는 full도 accept-edits로 낮춘다. */
+const externalSandboxArgs = (profile: PermissionProfile): string[] => [
+  ...PROFILE_ARGS[profile === "full" ? "workspace-write" : profile],
+  "--settings", JSON.stringify({ enableTerminalSandbox: false }),
+];
+
 /**
  * Google 어댑터(Antigravity CLI) one-shot: `agy --output-format stream-json --mode <모드> -p "<프롬프트>"`.
  * -p는 값을 받는 플래그라 프롬프트를 인자로 넘긴다(스파이크 1.1-2).
@@ -24,7 +30,7 @@ export const agy: Adapter = {
     const argv = [
       "agy",
       "--output-format", "stream-json",
-      ...PROFILE_ARGS[input.profile],
+      ...(input.externalSandbox ? externalSandboxArgs(input.profile) : PROFILE_ARGS[input.profile]),
     ];
     if (input.model) argv.push("--model", input.model);
     if (input.effort) argv.push("--effort", input.effort);

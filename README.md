@@ -129,7 +129,7 @@ evoroute cancel m_20261207_0003
 | 없음 | `EVOROUTE_EXTERNAL_SANDBOX=1` | evoroute 전체를 이미 `sandbox-exec` 등으로 감싸 실행할 때 켭니다 |
 
 - 셸에서 물려받은 `CLAUDE_CONFIG_DIR`·`CODEX_HOME`은 전과 같이 미션 실행에 쓰지 않습니다. Antigravity는 계정 폴더를 바꿀 수 없어 인스턴스가 같은 로그인을 씁니다.
-- `EVOROUTE_EXTERNAL_SANDBOX=1`이면 Codex를 `-s danger-full-access`로 실행합니다. macOS는 샌드박스 안에서 샌드박스를 또 켜지 못하기 때문입니다. 파일 제한은 바깥 샌드박스가 맡으며, **Codex의 `read-only`는 강제되지 않습니다**. 원본을 지켜야 하는 읽기 전용 작업에는 `claude`·`agy`를 쓰거나 `clone` 작업 폴더를 쓰세요. 이 값을 켜면 계정 폴더의 설정 파일을 변조 검사에서 뺍니다. 같은 폴더를 쓰는 대화형 CLI가 설정을 바꿀 수 있기 때문입니다. 바깥 샌드박스가 있는지는 감싸서 실행한 쪽만 알 수 있어 설정 파일로는 받지 않습니다.
+- `EVOROUTE_EXTERNAL_SANDBOX=1`이면 Codex를 `-s danger-full-access`로 실행합니다. macOS는 샌드박스 안에서 샌드박스를 또 켜지 못하기 때문입니다. 파일 제한은 바깥 샌드박스가 맡으며, **Codex의 `read-only`는 강제되지 않습니다**. Antigravity도 `enableTerminalSandbox`를 끄고 실행하며, `full`은 자체 샌드박스를 켜는 `auto` 대신 `accept-edits`로 실행합니다. 원본을 지켜야 하는 읽기 전용 작업에는 `claude`·`agy`를 쓰거나 `clone` 작업 폴더를 쓰세요. 이 값을 켜면 계정 폴더의 설정 파일을 변조 검사에서 뺍니다. 같은 폴더를 쓰는 대화형 CLI가 설정을 바꿀 수 있기 때문입니다. 바깥 샌드박스가 있는지는 감싸서 실행한 쪽만 알 수 있어 설정 파일로는 받지 않습니다.
 
 ### 로컬 HTTP API (설계 8.2)
 

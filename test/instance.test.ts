@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { ApiServer } from "../src/daemon/api.js";
+import { agy } from "../src/adapters/agy.js";
 import { codex } from "../src/adapters/codex.js";
 import { keychainService, loadConfig } from "../src/config.js";
 import { restoreConfig, snapshotConfig } from "../src/runner/config-guard.js";
@@ -67,6 +68,19 @@ test("바깥 샌드박스 안에서는 Codex 자체 샌드박스를 켜지 않�
     assert.deepEqual(argv.slice(argv.indexOf("-s"), -1), ["-s", "danger-full-access"]);
   }
   assert.ok(codex.build({ ...base, profile: "full" }).argv.includes("--dangerously-bypass-approvals-and-sandbox"));
+});
+
+test("바깥 샌드박스 안에서는 Antigravity 자체 샌드박스를 켜지 않는다", () => {
+  const base = { promptText: "x", cwd: "/w", runDir: "/r" };
+  for (const [profile, inside, outside] of [
+    ["read-only", "plan", "plan"],
+    ["workspace-write", "accept-edits", "accept-edits"],
+    ["full", "accept-edits", "auto"],
+  ] as const) {
+    const args = (externalSandbox: boolean) => agy.build({ ...base, profile, externalSandbox }).argv.slice(3, -2);
+    assert.deepEqual(args(true), ["--mode", inside, "--settings", '{"enableTerminalSandbox":false}']);
+    assert.deepEqual(args(false), ["--mode", outside]);
+  }
 });
 
 test("설정 변조 검사는 지정한 계정 폴더를 지키고, 바깥 샌드박스면 사람이 함께 쓰는 설정을 되돌리지 않는다", (t) => {
