@@ -586,8 +586,7 @@ export function validateWorkflow(src: WorkflowSource, settings: Limits = DEFAULT
   const limits: WorkflowDef["limits"] = {};
   const limObj = c.obj("limits", root.limits);
   if (limObj) {
-    c.keys("limits", limObj, [...LIMIT_KEYS, "max_parallel"]);
-    if (c.int("limits.max_parallel", limObj.max_parallel, 1) !== undefined) limits.max_parallel = 1;
+    c.keys("limits", limObj, LIMIT_KEYS);
     for (const k of LIMIT_KEYS) {
       const v = k.endsWith("_minutes") ? c.minutes(`limits.${k}`, limObj[k]) : c.int(`limits.${k}`, limObj[k], k === "min_free_bytes" ? 0 : 1);
       if (v !== undefined) limits[k] = v;

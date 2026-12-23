@@ -11,6 +11,7 @@ export const DEFAULT_LIMITS = {
   timeout_minutes: 20,
   stall_minutes: 10,
   max_attempts_total: 12,
+  max_parallel: 1,
   max_wall_minutes: 120,
   max_quota_wait_minutes: 60,
   quota_cooldown_minutes: 30,
@@ -44,6 +45,7 @@ export function loadLimits(env: NodeJS.ProcessEnv): Limits {
 export function effectiveLimits(settings: Limits, workflow: Partial<Limits>): Limits {
   return {
     ...settings, ...workflow,
+    max_parallel: Math.min(settings.max_parallel, workflow.max_parallel ?? Infinity),
     max_missions_per_hour: Math.min(settings.max_missions_per_hour, workflow.max_missions_per_hour ?? Infinity),
     max_attempts_per_day: Math.min(settings.max_attempts_per_day, workflow.max_attempts_per_day ?? Infinity),
     min_free_bytes: Math.max(settings.min_free_bytes, workflow.min_free_bytes ?? 0),
@@ -86,16 +88,17 @@ export interface SlotAttempt {
  * 실행 슬롯을 쥔 attempt. 검증까지 끝나야 다음 attempt가 공용 설정 파일을 사용할 수 있다.
  *  - 수거되지 않았거나(창이 돌거나 종료 기록을 기다림) 수거 뒤 검증 중(status running)인 attempt
  *  - 끝나지 않은 검증 명령 그룹이 남은 attempt(죽였는지 확정하지 못한 그룹이 다음 attempt와 겹치지 않게, 리뷰 daemon 2라운드 막음 2)
+ * 슬롯은 미션 하나가 쥔다. 미션 안의 동시 실행 수는 엔진이 max_parallel로 정하므로 자기 미션(own)은 뺀다.
  */
-export function executionBlocker(db: Db): SlotAttempt | undefined {
+export function executionBlocker(db: Db, own = ""): SlotAttempt | undefined {
   const cols = `a.id,a.mission_id,a.step_id,a.status,a.collected_at,m.workflow_id,m.runner_pid,m.runner_start,m.runner_token`;
   const open = db.prepare(`
     SELECT ${cols} FROM attempts a JOIN missions m ON m.id=a.mission_id
-    WHERE m.status='running' AND (a.collected_at IS NULL OR a.status='running')
-    ORDER BY a.id LIMIT 1
-  `).get() as SlotAttempt | undefined;
+    WHERE m.status='running' AND m.id<>? AND (a.collected_at IS NULL OR a.status='running')
+    ORDER BY a.collected_at IS NOT NULL, a.id LIMIT 1
+  `).get(own) as SlotAttempt | undefined;
   if (open) return open;
-  const running = db.prepare("SELECT id FROM missions WHERE status='running' ORDER BY id").all() as { id: string }[];
+  const running = db.prepare("SELECT id FROM missions WHERE status='running' AND id<>? ORDER BY id").all(own) as { id: string }[];
   for (const m of running) {
     const group = openVerifyGroups(db, m.id)[0];
     if (group) return db.prepare(`SELECT ${cols} FROM attempts a JOIN missions m ON m.id=a.mission_id WHERE a.id=?`).get(group.attemptId) as SlotAttempt | undefined;

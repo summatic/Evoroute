@@ -1,3 +1,4 @@
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { getAdapter } from "../adapters/index.js";
@@ -37,7 +38,7 @@ import {
   tryParseCandidateSpec,
 } from "./routing.js";
 import { runChecks, verifySignature } from "./verify.js";
-import { commitWorkspace, isolatedWorkspace, prepareWorkspace, workspaceInput } from "./workspace.js";
+import { commitWorkspace, isolatedWorkspace, mergeWorkspace, prepareWorkspace, workspaceInput } from "./workspace.js";
 
 /**
  * 워크플로우 실행 엔진(설계 5.3).
@@ -673,15 +674,19 @@ export class Engine {
       if (c.status !== "running") return null;
       // 취소 요청이 들어왔으면 새 attempt를 만들지 않는다(루프 맨 앞의 cancelActive가 닫는다).
       if (this.cancelRequested(missionId)) return null;
+      const beside = this.openAttempts(missionId);
       const ready = new Set(this.steps(missionId).filter((s) => s.status === "ready").map((s) => s.step_id));
-      const d = [...c.wf.def.steps].sort((a, b) => a.depth - b.depth || a.index - b.index).find((s) => ready.has(s.id));
+      const d = [...c.wf.def.steps].sort((a, b) => a.depth - b.depth || a.index - b.index)
+        .find((s) => ready.has(s.id) && !this.sharesWritable(c, s, beside));
       if (!d) return null;
       const count = this.db.prepare("SELECT count(*) AS n FROM attempts WHERE mission_id=?").get(missionId) as { n: number };
       if (count.n >= c.limits.max_attempts_total) {
+        if (beside.length) return null; // 돌고 있는 단계는 끝까지 두고 그다음에 멈춘다
         abortMission(this.db, missionId, "max_attempts_total");
         return null;
       }
       if (attemptsToday(this.db, now) >= c.limits.max_attempts_per_day) {
+        if (beside.length) return null;
         abortMission(this.db, missionId, "max_attempts_per_day");
         return null;
       }
@@ -698,6 +703,8 @@ export class Engine {
         });
       }
       const routeContext = { missionId, bundleId: c.bundleId, step: d, now };
+      // 쿼터 대기는 미션 전체를 멈추므로 돌고 있는 단계가 끝난 뒤에 들어간다.
+      if (!choice && waitable && beside.length) return null;
       if (!choice) {
         if (waitable) {
           recordRouteDecision(this.db, routeContext, { candidates, planned: p.agent, reason: "waiting_quota" });
@@ -708,7 +715,7 @@ export class Engine {
         return null;
       }
       const { agent, model } = choice;
-      if (executionBlocker(this.db)) return null;
+      if (beside.length >= c.limits.max_parallel || executionBlocker(this.db, missionId)) return null;
       const fullDenied = this.fullDenied(c.wf.def, d);
       if (fullDenied) {
         // 실행기 설정이 full을 허용하지 않는다: attempt를 만들지 않고 미션을 실패로 닫는다.
@@ -758,11 +765,42 @@ export class Engine {
   private workspace(c: MissionCtx, d: StepDef): string {
     if (d.workspace === "scratch") return this.runner.workspaceFor(c.id, d.index);
     if (d.workspace === "shared_readonly") return c.source!;
-    return isolatedWorkspace(this.runner.cfg.workDir, c.id);
+    return this.worksBeside(c, d) ? this.stepClone(c, d) : isolatedWorkspace(this.runner.cfg.workDir, c.id);
+  }
+
+  /** 동시에 돌 수 있는 단계의 복제본. 미션의 작업 폴더에서 복제하고, 성공하면 결과를 그 폴더에 합친다. */
+  private stepClone(c: MissionCtx, d: StepDef): string {
+    return path.join(this.runner.workspaceFor(c.id, d.index), "project");
+  }
+
+  /** 앞뒤로 이어지지 않아 동시에 돌 수 있는 다른 단계도 미션의 작업 폴더를 쓰는가 */
+  private worksBeside(c: MissionCtx, d: StepDef): boolean {
+    if (c.limits.max_parallel < 2 || d.workspace !== "clone") return false;
+    const byId = new Map(c.wf.def.steps.map((s) => [s.id, s]));
+    const before = (s: StepDef): Set<string> => {
+      const seen = new Set(s.depends_on);
+      for (const id of seen) for (const dep of byId.get(id)!.depends_on) seen.add(dep);
+      return seen;
+    };
+    const earlier = before(d);
+    return c.wf.def.steps.some((s) => s.id !== d.id && (s.workspace === "clone" || s.workspace === "copy") && !earlier.has(s.id) && !before(s).has(d.id));
+  }
+
+  /** 미션의 작업 폴더는 한 번에 한 단계만 쓴다. */
+  private sharesWritable(c: MissionCtx, d: StepDef, beside: { workspace: string }[]): boolean {
+    const project = isolatedWorkspace(this.runner.cfg.workDir, c.id);
+    return this.workspace(c, d) === project && beside.some((a) => a.workspace === project);
+  }
+
+  /** 수거나 검증이 끝나지 않은 attempt */
+  private openAttempts(missionId: string): { id: string; workspace: string }[] {
+    return this.db.prepare("SELECT id, workspace FROM attempts WHERE mission_id=? AND (collected_at IS NULL OR status='running') ORDER BY id")
+      .all(missionId) as { id: string; workspace: string }[];
   }
 
   // clone과 copy가 함께 있으면 처음부터 clone을 준비해 두 모드가 같은 파일과 Git 이력을 사용한다.
   private isolatedMode(c: MissionCtx, workspace: string): "clone" | "copy" | undefined {
+    if (c.wf.def.steps.some((step) => step.workspace === "clone" && workspace === this.stepClone(c, step))) return "clone";
     if (workspace !== isolatedWorkspace(this.runner.cfg.workDir, c.id)) return undefined;
     return c.wf.def.steps.some((step) => step.workspace === "clone") ? "clone" : "copy";
   }
@@ -786,12 +824,15 @@ export class Engine {
     const newWorkspace = mode && !fs.existsSync(a.workspace);
     try {
       if (mode) {
-        prepareWorkspace(a.workspace, c.source!, mode, c.id, (file) => {
+        const excluded = (file: string) => {
           appendEvent(this.db, { missionId: c.id, stepId: d.id, attemptId: a.id, type: "workspace.symlink_excluded", source: "engine", data: { path: file } });
-        });
+        };
+        const project = isolatedWorkspace(this.runner.cfg.workDir, c.id);
+        prepareWorkspace(project, c.source!, mode, c.id, excluded);
+        if (a.workspace !== project) prepareWorkspace(a.workspace, project, mode, c.id, excluded);
         if (mode === "clone") tx(this.db, () => {
           if (this.db.prepare("SELECT 1 FROM events WHERE mission_id=? AND type='mission.clone_ready'").get(c.id)) return;
-          appendEvent(this.db, { missionId: c.id, type: "mission.clone_ready", source: "engine", data: { workspace: a.workspace } });
+          appendEvent(this.db, { missionId: c.id, type: "mission.clone_ready", source: "engine", data: { workspace: project } });
         });
       } else if (d.workspace === "shared_readonly" && !fs.lstatSync(a.workspace).isDirectory()) {
         throw new Error(`원본 작업 폴더가 없습니다: ${a.workspace}`);
@@ -858,7 +899,7 @@ export class Engine {
     await this.runner.waitAndCollect(a.id, {
       timeoutMs: budget, deadline: (cur.started_at ?? Date.now()) + budget, stallMs: d.stall_minutes * MINUTE_MS,
       wallDeadline: c.wallDeadline, maxWorkspaceBytes: c.limits.max_workspace_bytes,
-      stop: () => (this.cancelRequested(c.id) ? "canceled" : undefined),
+      stop: () => (this.cancelRequested(c.id) || this.ended(c.id) ? "canceled" : undefined),
     });
   }
 
@@ -895,7 +936,7 @@ export class Engine {
     // 검증 명령의 프로세스 그룹을 시작 직후 기록한다. 실행기가 죽으면 다음 실행기가 이 기록으로 그룹을 정리한 뒤 다시 돌린다.
     const results = await runChecks(d.verify, { output, workspace: a.workspace }, {
       home: this.runner.cfg.userHome,
-      stop: () => this.activeLimit(c) !== null || this.cancelRequested(c.id),
+      stop: () => this.activeLimit(c) !== null || this.cancelRequested(c.id) || this.ended(c.id),
       deadline: c.wallDeadline,
       // 검증 명령의 시작 게이트: 시작 기록과 같은 쓰기 트랜잭션에서 취소 요청을 본다. 요청이 먼저면 기록하지 않고 던져
       // runCommand가 게이트를 열지 않은 채 그룹을 죽인다(리뷰 daemon 2라운드 막음 3).
@@ -904,17 +945,18 @@ export class Engine {
       }),
       onFinish: (pgid) => this.recordCommand(c.id, stepId, a.id, "verify.command_finished", { pgid }),
     });
-    // 취소 요청이면 결과를 기록하지 않고 루프 맨 앞의 취소 처리(cancelActive)에 맡긴다.
-    if (this.cancelRequested(c.id)) return;
+    // 취소 요청이면 결과를 기록하지 않고 루프 맨 앞의 취소 처리(cancelActive)에 맡긴다. 다른 단계가 미션을 끝냈을 때도 루프가 정리한다.
+    if (this.cancelRequested(c.id) || this.ended(c.id)) return;
     const limit = this.activeLimit(c, d.verify.some((check) => check.type === "command"));
     if (limit) {
-      await this.abortActiveMission(c, limit);
+      // 다른 단계가 아직 돌면 루프가 모두 멈춘 뒤 같은 상한으로 닫는다.
+      if (this.openAttempts(c.id).length === 1) await this.abortActiveMission(c, limit);
       return;
     }
     const failed = results.find((r) => r.verdict === "fail" || r.verdict === "error");
     const attempt = this.runner.getAttempt(a.id)!;
     const changes = this.runner.inspectConfig(attempt);
-    const commitError = !changes.length && !failed ? this.commitStep(c, d, a) : null;
+    const commitError = !changes.length && !failed ? this.commitStep(c, d, a, true) : null;
     let obsolete: string | undefined;
     const now = Date.now();
     tx(this.db, () => {
@@ -990,7 +1032,7 @@ export class Engine {
     const base = { attemptId: last.id, fromAgent: fromCandidate, failClass: last.fail_class, signature: last.fail_signature };
     const now = Date.now();
 
-    if (decision.action === "fail" && last.fail_class !== "config_tampered") this.commitStep(c, d, last);
+    if (decision.action === "fail" && last.fail_class !== "config_tampered") this.commitStep(c, d, last, false);
     // 이어달리기·인계 메모(파일 읽기·git status/diff --stat)는 SQLite 쓰기 잠금 밖에서 미리 만든다.
     let preparedHandoff: string | null = null;
     let eventType = "step.retry";
@@ -1046,10 +1088,13 @@ export class Engine {
     this.log(`  ↻ ${stepId} · ${last.id} [${last.fail_class}] → ${decision.action === "fail" ? `failed (${decision.why})` : `${decision.action} → ${decision.nextAgent}`}`);
   }
 
-  private commitStep(c: MissionCtx, d: StepDef, a: AttemptRowFull): string | null {
+  /** 작업 폴더를 커밋한다. 자기 복제본에서 일한 단계가 성공했으면(merge) 미션의 작업 폴더에도 합친다. */
+  private commitStep(c: MissionCtx, d: StepDef, a: AttemptRowFull, merge: boolean): string | null {
     if (this.isolatedMode(c, a.workspace) !== "clone" || a.started_at === null) return null;
     try {
-      const commit = commitWorkspace(a.workspace, c.id, d.id);
+      const own = commitWorkspace(a.workspace, c.id, d.id);
+      const project = isolatedWorkspace(this.runner.cfg.workDir, c.id);
+      const commit = merge && a.workspace !== project ? mergeWorkspace(project, a.workspace, c.id, d.id) : own;
       tx(this.db, () => {
         if (!this.db.prepare(`SELECT 1 FROM events WHERE attempt_id=? AND type='workspace.committed'
           AND json_extract(data_json,'$.commit')=?`).get(a.id, commit)) {
@@ -1189,27 +1234,41 @@ export class Engine {
     return null;
   }
 
-  private async abortActiveMission(c: MissionCtx, reason: "max_wall_minutes" | "max_workspace_bytes"): Promise<void> {
-    const open = this.db.prepare("SELECT id FROM attempts WHERE mission_id=? AND (collected_at IS NULL OR status='running') ORDER BY id DESC LIMIT 1")
-      .get(c.id) as { id: string } | undefined;
-    const a = open && this.runner.getAttempt(open.id);
-    if (a?.collected_at === null) {
-      // 현재 실행권 안에서 stop을 기록하고 창을 닫는다. 수거가 미션 종료까지 한 번에 투영한다.
-      await this.runner.kill(a.id, reason);
-    } else if (a) {
+  /**
+   * 열린 attempt를 모두 끝낸다. 도는 것은 kill로 멈춰 수거하고, 검증을 기다리던 것은 보호 파일을 확인한 뒤 실패로 닫는다.
+   * endIn은 마지막 attempt와 같은 트랜잭션에서 미션을 닫을 때 쓴다.
+   */
+  private async closeOpenAttempts(c: MissionCtx, reason: "max_wall_minutes" | "max_workspace_bytes" | "canceled", endIn?: () => void): Promise<void> {
+    const open = this.openAttempts(c.id);
+    for (const [i, { id }] of open.entries()) {
+      const a = this.runner.getAttempt(id)!;
+      if (a.collected_at === null) {
+        // 현재 실행권 안에서 stop을 기록하고 창을 닫는다. 상한이면 수거가 미션 종료까지 한 번에 투영한다.
+        await this.runner.kill(a.id, reason);
+        continue;
+      }
       const changes = this.runner.inspectConfig(a);
       const obsolete = tx(this.db, () => {
         const failure = this.runner.recordConfigChanges(a, changes) ? "config_tampered" : reason;
         appendEvent(this.db, { missionId: c.id, stepId: a.step_id, attemptId: a.id, type: "attempt.verified", source: "engine", data: { status: "failed", failClass: failure } });
         this.db.prepare("UPDATE attempts SET status='failed', fail_class=?, fail_signature=? WHERE id=? AND status='running'")
           .run(failure, signature(failure, reason), a.id);
-        abortMission(this.db, c.id, reason);
+        if (i === open.length - 1) endIn?.();
         return this.runner.checkpointConfig(a, changes);
       });
       this.runner.pruneConfig(a.id, obsolete);
     }
+  }
+
+  private async abortActiveMission(c: MissionCtx, reason: "max_wall_minutes" | "max_workspace_bytes"): Promise<void> {
+    await this.closeOpenAttempts(c, reason, () => abortMission(this.db, c.id, reason));
     tx(this.db, () => abortMission(this.db, c.id, reason));
     this.log(`■ ${c.id} aborted_limit (${reason})`);
+  }
+
+  private ended(missionId: string): boolean {
+    const { status } = this.db.prepare("SELECT status FROM missions WHERE id=?").get(missionId) as { status: string };
+    return status !== "running" && status !== "waiting_quota";
   }
 
   /** 실행 중 미션의 취소 요청(missions.cancel_requested_at). 요청은 데몬 API·CLI가 다른 프로세스에서 적을 수 있다. */
@@ -1223,29 +1282,14 @@ export class Engine {
    * C-c → 창 종료 → 수거하고, 검증을 기다리던 attempt는 보호 파일을 확인한 뒤 canceled로 실패시킨다. 그다음 미션을 canceled로 닫는다.
    */
   private async cancelActive(c: MissionCtx): Promise<void> {
-    const open = this.db.prepare("SELECT id FROM attempts WHERE mission_id=? AND (collected_at IS NULL OR status='running') ORDER BY id DESC LIMIT 1")
-      .get(c.id) as { id: string } | undefined;
-    const a = open && this.runner.getAttempt(open.id);
-    if (a?.collected_at === null) {
-      await this.runner.kill(a.id, "canceled");
-    } else if (a) {
-      const changes = this.runner.inspectConfig(a);
-      const obsolete = tx(this.db, () => {
-        const failure = this.runner.recordConfigChanges(a, changes) ? "config_tampered" : "canceled";
-        appendEvent(this.db, { missionId: c.id, stepId: a.step_id, attemptId: a.id, type: "attempt.verified", source: "engine", data: { status: "failed", failClass: failure } });
-        this.db.prepare("UPDATE attempts SET status='failed', fail_class=?, fail_signature=? WHERE id=? AND status='running'")
-          .run(failure, signature(failure, "canceled"), a.id);
-        return this.runner.checkpointConfig(a, changes);
-      });
-      this.runner.pruneConfig(a.id, obsolete);
-    }
+    await this.closeOpenAttempts(c, "canceled");
     tx(this.db, () => endOpenMission(this.db, c.id, "canceled", "canceled"));
     this.log(`■ ${c.id} canceled`);
   }
 
   private async recoverSlot(requester: string): Promise<void> {
-    const blocker = executionBlocker(this.db);
-    if (!blocker || blocker.mission_id === requester) return;
+    const blocker = executionBlocker(this.db, requester);
+    if (!blocker) return;
     const ownerAlive = blocker.runner_token && sameProcessAlive(blocker.runner_pid, blocker.runner_start);
     let recoveryError: string | undefined;
     if (!ownerAlive) {
@@ -1277,7 +1321,7 @@ export class Engine {
         }
       }
     }
-    const stillBlocked = executionBlocker(this.db);
+    const stillBlocked = executionBlocker(this.db, requester);
     if (!stillBlocked) return;
     const data = { missionId: stillBlocked.mission_id, attemptId: stillBlocked.id, status: stillBlocked.status, recoveryError };
     const previous = this.db.prepare("SELECT data_json FROM events WHERE mission_id=? AND type='mission.waiting_slot' ORDER BY seq DESC LIMIT 1").get(requester);
@@ -1288,53 +1332,82 @@ export class Engine {
     await new Promise((resolve) => setTimeout(resolve, LIMIT_POLL_MS));
   }
 
-  private async loop(missionId: string, token: string): Promise<MissionSummary> {
-    for (;;) {
-      const c = this.ctx(missionId);
-      if (c.status !== "running" && c.status !== "waiting_quota") return this.summary(missionId);
-      const held = this.db.prepare("SELECT runner_token FROM missions WHERE id=?").get(missionId) as { runner_token: string | null };
-      if (held.runner_token !== token) throw new Error(`미션 ${missionId}의 실행권을 잃었습니다`);
-      if (this.cancelRequested(missionId)) {
-        await this.cancelActive(c);
-        continue;
-      }
-      const limit = this.activeLimit(c);
-      if (limit) {
-        await this.abortActiveMission(c, limit);
-        continue;
-      }
-      const rows = this.steps(missionId);
-      const order = (s: StepRow) => this.stepDef(c, s.step_id);
-      const pick = (st: string) => rows.filter((s) => s.status === st).sort((a, b) => order(a).depth - order(b).depth || order(a).index - order(b).index)[0];
+  /** 마지막 attempt가 질문으로 끝나 검증을 기다리는가. 질문은 미션 전체를 멈춘다. */
+  private asksUser(missionId: string, stepId: string): boolean {
+    const last = this.attempts(missionId, stepId).at(-1);
+    return last !== undefined && parseInputRequest(this.finalOutput(last.id)) !== null;
+  }
 
-      const waiting = pick("waiting_quota");
-      if (waiting) {
-        await this.driveQuota(c, waiting.step_id);
-        continue;
+  private async loop(missionId: string, token: string): Promise<MissionSummary> {
+    // 지금 이 엔진이 진행 중인 단계. 단계마다 한 칸씩만 옮기고 돌아와 다음 할 일을 다시 고른다.
+    const busy = new Map<string, Promise<void>>();
+    const errors: unknown[] = [];
+    const drive = (stepId: string, work: Promise<void>) => {
+      busy.set(stepId, work.catch((e: unknown) => void errors.push(e)).finally(() => busy.delete(stepId)));
+    };
+    try {
+      for (;;) {
+        const c = this.ctx(missionId);
+        const live = c.status === "running" || c.status === "waiting_quota";
+        const canceled = live && this.cancelRequested(missionId);
+        const limit = live && !canceled ? this.activeLimit(c) : null;
+        if (errors.length || !live || canceled || limit) {
+          // 도는 단계는 같은 사유를 스스로 보고 멈춘다. 모두 돌아온 뒤에 미션을 닫는다.
+          await Promise.all(busy.values());
+          if (errors.length) throw errors[0];
+          if (!live) {
+            if (c.status !== "waiting_input") await this.closeOpenAttempts(c, "canceled");
+            return this.summary(missionId);
+          }
+        }
+        const held = this.db.prepare("SELECT runner_token FROM missions WHERE id=?").get(missionId) as { runner_token: string | null };
+        if (held.runner_token !== token) throw new Error(`미션 ${missionId}의 실행권을 잃었습니다`);
+        if (canceled) {
+          await this.cancelActive(c);
+          continue;
+        }
+        if (limit) {
+          await this.abortActiveMission(c, limit);
+          continue;
+        }
+        const order = (s: StepRow) => this.stepDef(c, s.step_id);
+        const rows = this.steps(missionId).filter((s) => !busy.has(s.step_id))
+          .sort((a, b) => order(a).depth - order(b).depth || order(a).index - order(b).index);
+        const pick = (st: string) => rows.find((s) => s.status === st);
+
+        const waiting = pick("waiting_quota");
+        if (waiting) {
+          await Promise.all(busy.values());
+          if (!errors.length) await this.driveQuota(c, waiting.step_id);
+          continue;
+        }
+        const asking = rows.filter((s) => s.status === "verifying" && this.asksUser(missionId, s.step_id));
+        for (const s of rows) {
+          if (asking.includes(s)) continue;
+          if (s.status === "running") drive(s.step_id, this.driveRunning(c, s.step_id));
+          else if (s.status === "verifying") drive(s.step_id, this.verifyStep(c, s.step_id));
+          else if (s.status === "retry_pending") drive(s.step_id, this.decide(c, s.step_id));
+        }
+        if (asking[0]) {
+          // 새 단계는 시작하지 않고, 도는 단계가 끝난 뒤에 묻는다.
+          if (busy.size) await Promise.race(busy.values());
+          else await this.verifyStep(c, asking[0].step_id);
+          continue;
+        }
+        if (busy.size < c.limits.max_parallel && (this.advance(missionId) || this.launchNext(missionId))) continue;
+        if (busy.size) {
+          await Promise.race(busy.values());
+          continue;
+        }
+        if (this.ctx(missionId).status !== "running") continue;
+        if (pick("ready")) {
+          await this.recoverSlot(missionId);
+          continue;
+        }
+        this.finish(c);
       }
-      const running = pick("running");
-      if (running) {
-        await this.driveRunning(c, running.step_id);
-        continue;
-      }
-      const verifying = pick("verifying");
-      if (verifying) {
-        await this.verifyStep(c, verifying.step_id);
-        continue;
-      }
-      const pending = pick("retry_pending");
-      if (pending) {
-        await this.decide(c, pending.step_id);
-        continue;
-      }
-      if (this.advance(missionId)) continue;
-      if (this.launchNext(missionId)) continue;
-      if (this.ctx(missionId).status !== "running") continue;
-      if (pick("ready")) {
-        await this.recoverSlot(missionId);
-        continue;
-      }
-      this.finish(c);
+    } finally {
+      await Promise.all(busy.values());
     }
   }
 

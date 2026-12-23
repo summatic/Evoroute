@@ -78,7 +78,7 @@ export function prepareWorkspace(workspace: string, source: string, mode: "clone
     if (mode === "clone") {
       git(parent, "clone", "--no-local", "--template=", "--", source, staging);
       fs.mkdirSync(path.join(staging, ".git", "hooks"), { recursive: true });
-      git(staging, "switch", "-c", resultBranch(missionId));
+      git(staging, "switch", "-C", resultBranch(missionId));
       git(staging, "remote", "remove", "origin");
       fs.writeFileSync(path.join(staging, ".git", "evoroute-object-format"), git(staging, "rev-parse", "--show-object-format"));
     } else {
@@ -286,5 +286,40 @@ export function commitWorkspace(workspace: string, missionId: string, stepId: st
     return result;
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 동시에 일한 단계의 복제본(clone)에서 커밋한 결과를 미션의 작업 폴더(project)에 합친다. 이미 합쳤으면 그대로 둔다.
+ * 같은 곳을 다르게 고쳤으면 아무것도 바꾸지 않고 파일 이름과 함께 던진다.
+ */
+export function mergeWorkspace(project: string, clone: string, missionId: string, stepId: string): string {
+  checkLocalGit(project, "clone");
+  resetCloneConfig(project);
+  const ref = `refs/heads/${resultBranch(missionId)}`;
+  if (git(project, "symbolic-ref", "--quiet", "HEAD") !== ref) {
+    throw new Error(`clone에서 결과 브랜치를 체크아웃해야 합니다: ${ref}`);
+  }
+  const ours = git(project, "rev-parse", "--verify", ref);
+  const theirs = git(clone, "rev-parse", "--verify", ref);
+  git(project, "-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", clone, ref);
+  const base = git(project, "merge-base", ours, theirs);
+  if (base === theirs) return ours;
+  const message = `evo: ${missionId} ${stepId}`;
+  const result = base === ours ? theirs : git(project, "-c", "user.name=evoroute", "-c", "user.email=evoroute@localhost",
+    "commit-tree", mergeTree(project, ours, theirs), "-p", ours, "-p", theirs, "-m", message);
+  git(project, "update-ref", "-m", message, ref, result, ours);
+  git(project, "read-tree", "--reset", "-u", result);
+  return result;
+}
+
+function mergeTree(project: string, ours: string, theirs: string): string {
+  try {
+    return git(project, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs).split("\0")[0]!;
+  } catch (e) {
+    const { status, stdout } = e as { status?: number; stdout?: string };
+    if (status !== 1 || !stdout) throw e;
+    const files = stdout.split("\0").slice(1).filter(Boolean);
+    throw new Error(`동시에 일한 다른 단계와 같은 곳을 고쳐 합치지 못했습니다: ${files.join(", ")}`);
   }
 }

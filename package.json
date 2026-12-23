@@ -1,6 +1,6 @@
 {
   "name": "evoroute",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "단일 머신용 에이전트 하네스: CLI 에이전트를 tmux로 감싸 실행하고 모든 미션을 SQLite에 누적한다",
   "private": true,
   "type": "module",
