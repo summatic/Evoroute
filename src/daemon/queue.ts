@@ -65,11 +65,11 @@ export function submitMission(runner: Runner, req: SubmitRequest): SubmitResult 
   return { ok: true, missionId: r.missionId, bundleId: r.bundleId, position: queuePosition(runner.db, r.missionId) };
 }
 
-/** 대기열에서 몇 번째인가(1부터). queued가 아니면 0. */
+/** 대기열에서 몇 번째인가(1부터). queued가 아니거나 일시정지 중이면 0. */
 export function queuePosition(db: Db, missionId: string): number {
   const row = db.prepare(`
-    SELECT CASE WHEN m.status='queued' THEN
-      (SELECT count(*) FROM missions q WHERE q.status='queued' AND (q.created_at < m.created_at OR (q.created_at = m.created_at AND q.id <= m.id)))
+    SELECT CASE WHEN m.status='queued' AND m.held_at IS NULL THEN
+      (SELECT count(*) FROM missions q WHERE q.status='queued' AND q.held_at IS NULL AND (q.created_at < m.created_at OR (q.created_at = m.created_at AND q.id <= m.id)))
     ELSE 0 END AS n FROM missions m WHERE m.id=?
   `).get(missionId) as { n: number } | undefined;
   return row?.n ?? 0;
@@ -84,7 +84,7 @@ export function queueStats(db: Db): { queued: number; running: number } {
 }
 
 /**
- * 가장 오래된 queued 미션을 running으로 꺼낸다. max_wall_minutes의 시작값(started_at)은 최초 claim에서만 찍는다.
+ * 일시정지하지 않은 가장 오래된 queued 미션을 running으로 꺼낸다. max_wall_minutes의 시작값(started_at)은 최초 claim에서만 찍는다.
  * 같은 쓰기 트랜잭션에서 두 가지를 확인하고, 어긋나면 꺼내지 않는다(리뷰 daemon 1라운드: 꺼낸 미션이 실행 슬롯을 기다리다
  * 시도 없이 경과 시간 상한에 걸리지 않게).
  *  - 실행 중인 미션(running·waiting_quota, 누가 돌리든)이 maxActive보다 적다. 데몬 밖의 `run`이 돌리는 미션도 센다.
@@ -94,7 +94,7 @@ export function claimNext(db: Db, maxActive = 1): string | null {
   return tx(db, () => {
     const active = db.prepare("SELECT count(*) AS n FROM missions WHERE status IN ('running','waiting_quota')").get() as { n: number };
     if (active.n >= maxActive || executionBlocker(db)) return null;
-    const m = db.prepare("SELECT id, source, started_at FROM missions WHERE status='queued' ORDER BY created_at, id LIMIT 1").get() as { id: string; source: string; started_at: number | null } | undefined;
+    const m = db.prepare("SELECT id, source, started_at FROM missions WHERE status='queued' AND held_at IS NULL ORDER BY created_at, id LIMIT 1").get() as { id: string; source: string; started_at: number | null } | undefined;
     if (!m) return null;
     const now = Date.now();
     if (m.started_at === null) appendEvent(db, { missionId: m.id, type: "mission.started", source: "daemon", data: { source: m.source, pid: process.pid } });
@@ -193,6 +193,36 @@ export function requestCancelIn(db: Db, missionId: string, by: SubmitSource, aud
  */
 export function requestCancel(db: Db, missionId: string, by: SubmitSource, audit?: { user?: string; channel?: string }): CancelResult {
   return tx(db, () => requestCancelIn(db, missionId, by, audit));
+}
+
+export type HoldResult =
+  | { ok: true; missionId: string; status: string; held: boolean }
+  | { ok: false; code: "not_found" | "finished" | "unsupported"; status?: string; message: string };
+
+/**
+ * 일시정지(held=true)와 해제. 일시정지한 미션은 새 단계를 시작하지 않는다. 도는 단계는 끝까지 두고, 모두 끝나면
+ * 엔진이 미션을 queued로 돌려 실행 자리를 비운다. 풀면 대기열에서 이어 간다. 멈춰 있던 시간은 max_wall_minutes에 넣지 않는다.
+ * 같은 요청을 거듭 보내도 된다.
+ */
+export function setHold(db: Db, missionId: string, held: boolean, by: SubmitSource, now = Date.now()): HoldResult {
+  return tx(db, () => {
+    const m = db.prepare("SELECT status, workflow_id, held_at FROM missions WHERE id=?").get(missionId) as
+      | { status: string; workflow_id: string; held_at: number | null }
+      | undefined;
+    if (!m) return { ok: false as const, code: "not_found" as const, message: `미션 없음: ${missionId}` };
+    if (!["queued", "running", "waiting_quota", "waiting_input"].includes(m.status))
+      return { ok: false as const, code: "finished" as const, status: m.status, message: `이미 끝난 미션입니다 (${m.status})` };
+    if (m.workflow_id === "adhoc")
+      return { ok: false as const, code: "unsupported" as const, status: m.status, message: "one-shot(run --agent) 미션은 단계가 하나라 일시정지할 수 없습니다" };
+    if ((m.held_at !== null) !== held) {
+      appendEvent(db, { missionId, type: held ? "mission.held" : "mission.released", source: by, data: { by } });
+      db.prepare("UPDATE missions SET held_at=? WHERE id=?").run(held ? now : null, missionId);
+      // 시작한 적이 있고 지금 대기열에 있는 미션만 여기서 시계를 멈추고 푼다. 입력 대기는 자기 시계를 이미 멈췄다.
+      if (held) db.prepare("UPDATE missions SET paused_at=? WHERE id=? AND status='queued' AND started_at IS NOT NULL AND paused_at IS NULL").run(now, missionId);
+      else db.prepare("UPDATE missions SET paused_ms=paused_ms+max(0,?-paused_at), paused_at=NULL WHERE id=? AND status='queued' AND paused_at IS NOT NULL").run(now, missionId);
+    }
+    return { ok: true as const, missionId, status: m.status, held };
+  });
 }
 
 // ── 데몬 단일 실행 ────────────────────────────────────────────────

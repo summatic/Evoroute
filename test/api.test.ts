@@ -231,6 +231,21 @@ describe("c2: 로컬 HTTP API", () => {
     }
   });
 
+  it("POST hold와 release는 거듭 보내도 되고, 끝난 미션은 409, 없는 미션은 404", async () => {
+    const h = { "x-evoroute-token": token };
+    const s = await req(port, "POST", "/api/missions", { headers: h, body: { workflow: "hello", inputs: { name: "c" } } });
+    const id = String(s.json.id);
+    for (const [action, held] of [["hold", true], ["hold", true], ["release", false], ["release", false]] as const) {
+      const r = await req(port, "POST", `/api/missions/${id}/${action}`, { headers: h });
+      assert.deepEqual([r.status, r.json], [200, { id, status: "queued", held }]);
+      const m = (await req(port, "GET", `/api/missions/${id}`, { headers: h })).json.mission as { held_at: number | null };
+      assert.equal(m.held_at !== null, held);
+    }
+    await req(port, "POST", `/api/missions/${id}/cancel`, { headers: h });
+    assert.equal((await req(port, "POST", `/api/missions/${id}/hold`, { headers: h })).status, 409);
+    assert.equal((await req(port, "POST", "/api/missions/m_19990101_0001/hold", { headers: h })).status, 404);
+  });
+
   it("c2: POST cancel은 queued를 canceled로 닫고, 끝난 미션은 409, 없는 미션은 404", async () => {
     const h = { "x-evoroute-token": token };
     const s = await req(port, "POST", "/api/missions", { headers: h, body: { workflow: "hello", inputs: { name: "c" } } });

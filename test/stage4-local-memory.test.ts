@@ -64,9 +64,9 @@ describe("stage4 local memory", () => {
       p.on("error", reject);
       p.on("close", (code) => code === 0 ? resolve(out) : reject(new Error(err)));
     });
-    assert.deepEqual(await Promise.all([run(), run()]), ["12", "12"]);
+    assert.deepEqual(await Promise.all([run(), run()]), ["13", "13"]);
     const db = openDb(dbPath); t.after(() => db.close());
-    assert.equal(SCHEMA_VERSION, 12);
+    assert.equal(SCHEMA_VERSION, 13);
     assert.equal(db.prepare("SELECT message FROM reminders WHERE id='old'").get()!.message, "keep");
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='memory_fts'").get()!.n, 1);
     assert.match(String(db.prepare("SELECT sql FROM sqlite_master WHERE name='memory_fts'").get()!.sql), /tokenize='unicode61'/);

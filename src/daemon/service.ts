@@ -8,7 +8,7 @@ import { queuePosition } from "./queue.js";
  * 접수·취소는 queue.ts의 submitMission·requestCancel을 쓴다(이 모듈이 다시 내보낸다).
  * 돌려주는 값은 JSON으로 그대로 보낼 수 있는 평범한 객체다. 실행권 토큰(runner_token)은 내보내지 않는다.
  */
-export { queuePosition, queueStats, requestCancel, submitMission } from "./queue.js";
+export { queuePosition, queueStats, requestCancel, setHold, submitMission } from "./queue.js";
 export type { CancelResult, SubmitRequest, SubmitResult, SubmitSource } from "./queue.js";
 /** 문자(imsg-bridge) 서비스: 수집·트리아지 반영·목록·승인·무시·발송 큐 claim/결과·리마인드. 구현은 src/imsg/store.ts·remind.ts */
 export {
@@ -73,6 +73,7 @@ export interface MissionListItem {
   started_at: number | null;
   finished_at: number | null;
   cancel_requested_at: number | null;
+  held_at: number | null;
   steps_total: number;
   steps_done: number;
   agents: string[];
@@ -111,7 +112,7 @@ export function listMissions(db: Db, f: MissionFilter = {}): { missions: Mission
   const limit = f.limit ?? LIST_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > LIST_MAX) throw new QueryError("bad_limit", `limit은 1~${LIST_MAX} 정수입니다`);
   const rows = db.prepare(`
-    SELECT m.id, m.workflow_id, m.workflow_ver, m.title, m.status, m.end_reason, m.source, m.created_at, m.started_at, m.finished_at, m.cancel_requested_at,
+    SELECT m.id, m.workflow_id, m.workflow_ver, m.title, m.status, m.end_reason, m.source, m.created_at, m.started_at, m.finished_at, m.cancel_requested_at, m.held_at,
       (SELECT count(*) FROM step_runs s WHERE s.mission_id=m.id) AS steps_total,
       (SELECT count(*) FROM step_runs s WHERE s.mission_id=m.id AND s.status IN ('succeeded','skipped_by_condition')) AS steps_done,
       (SELECT group_concat(DISTINCT agent) FROM attempts a WHERE a.mission_id=m.id) AS agents
@@ -125,7 +126,7 @@ export function listMissions(db: Db, f: MissionFilter = {}): { missions: Mission
 /** 미션, 단계별 attempt와 검증, 라우팅 이력. 없으면 null. */
 export function getMission(db: Db, id: string) {
   const m = db.prepare(`SELECT id, workflow_id, workflow_ver, title, inputs_json, status, end_reason, source, slack_channel, slack_thread_ts,
-      requested_by, bundle_id, created_at, started_at, finished_at, cancel_requested_at, runner_pid FROM missions WHERE id=?`).get(id) as Record<string, unknown> | undefined;
+      requested_by, bundle_id, created_at, started_at, finished_at, cancel_requested_at, held_at, runner_pid FROM missions WHERE id=?`).get(id) as Record<string, unknown> | undefined;
   if (!m) return null;
   const steps = db.prepare(`SELECT step_id, kind, depends_on, depth, status, attempts_used, final_attempt_id, output_summary, started_at, finished_at, workspace
       FROM step_runs WHERE mission_id=? ORDER BY depth, rowid`).all(id) as Record<string, unknown>[];

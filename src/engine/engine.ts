@@ -674,6 +674,8 @@ export class Engine {
       if (c.status !== "running") return null;
       // 취소 요청이 들어왔으면 새 attempt를 만들지 않는다(루프 맨 앞의 cancelActive가 닫는다).
       if (this.cancelRequested(missionId)) return null;
+      // 일시정지: 도는 단계만 끝낸다. 모두 끝나면 park가 실행 자리를 비운다.
+      if (this.held(missionId)) return null;
       const beside = this.openAttempts(missionId);
       const ready = new Set(this.steps(missionId).filter((s) => s.status === "ready").map((s) => s.step_id));
       const d = [...c.wf.def.steps].sort((a, b) => a.depth - b.depth || a.index - b.index)
@@ -1277,6 +1279,21 @@ export class Engine {
     return m?.cancel_requested_at != null;
   }
 
+  private held(missionId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM missions WHERE id=? AND held_at IS NOT NULL").get(missionId) !== undefined;
+  }
+
+  /** 도는 단계가 없는 일시정지 미션을 대기열로 돌려 실행 자리를 비운다. 그사이 풀렸거나 취소됐으면 false. */
+  private park(missionId: string): boolean {
+    return tx(this.db, () => {
+      const now = Date.now();
+      const parked = this.db.prepare("UPDATE missions SET status='queued', paused_at=? WHERE id=? AND status='running' AND held_at IS NOT NULL AND cancel_requested_at IS NULL")
+        .run(now, missionId).changes === 1;
+      if (parked) appendEvent(this.db, { missionId, type: "mission.parked", source: "engine", at: now });
+      return parked;
+    });
+  }
+
   /**
    * 취소 요청을 처리한다. 상한 중단(abortActiveMission)과 같은 경로: 수거되지 않은 attempt는 runner.kill(canceled)로
    * C-c → 창 종료 → 수거하고, 검증을 기다리던 attempt는 보호 파일을 확인한 뒤 canceled로 실패시킨다. 그다음 미션을 canceled로 닫는다.
@@ -1401,7 +1418,7 @@ export class Engine {
         }
         if (this.ctx(missionId).status !== "running") continue;
         if (pick("ready")) {
-          await this.recoverSlot(missionId);
+          if (!this.park(missionId)) await this.recoverSlot(missionId);
           continue;
         }
         this.finish(c);

@@ -160,6 +160,7 @@ evoroute cancel m_20261207_0003
 | `GET /api/session` | 읽기 | 쿠키 세션이면 `{kind: "session", csrf, expires_at}`, 토큰이면 `{kind: "token"}` |
 | `POST /api/missions` | 쓰기 | `{workflow, inputs?, agents?, version?, title?, source?: "web"\|"slack", slack?: {channel, thread_ts, user}}` → 201 `{id, status: "queued", position}` |
 | `POST /api/missions/:id/cancel` | 쓰기 | 200 `canceled` 또는 202 `cancel_requested`, 끝난 미션은 409 |
+| `POST /api/missions/:id/hold` · `/release` | 쓰기 | 일시정지와 해제. 일시정지하면 새 단계를 시작하지 않고, 도는 단계가 끝나면 미션이 `queued`로 돌아가 다른 미션에 자리를 내줍니다. 멈춘 시간은 `max_wall_minutes`에 넣지 않습니다. 목록과 상세의 `held_at`으로 확인합니다. 200 `{id, status, held}`, 거듭 보내도 됩니다. 끝난 미션과 one-shot은 409 |
 | `POST /api/missions/:id/rerun` | 쓰기 | 같은 워크플로우 ID·버전·입력과 원래 미션이 고정한 사다리로 새 미션을 접수합니다(`source: web`). 201 `{id, rerun_of}`, 새 미션에 `mission.rerun {from}` 이벤트. one-shot 미션은 409 |
 | `POST /api/auth/link` | 토큰만 | 대시보드 1회용 로그인 링크 `{url, expires_at}`(60초) |
 | `GET /api/stream` | 읽기 | SSE. 아래 참고 |

@@ -261,7 +261,7 @@ describe("v11 승인 외부 효과 이행 (v10 fixture)", () => {
       const db = openDb(file);
       const t1 = Date.now();
       try {
-        assert.equal(SCHEMA_VERSION, 12);
+        assert.equal(SCHEMA_VERSION, 13);
         assert.equal(userVersion(db), SCHEMA_VERSION);
         assert.deepEqual(maskMigrationTime(effects(db), t0, t1), EXPECTED);
         assert.deepEqual(legacySnapshot(db), before, "events·memory_writes·memory_failures·interactions는 그대로 남는다");
