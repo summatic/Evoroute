@@ -2,6 +2,29 @@
 export const PERMISSION_PROFILES = ["read-only", "workspace-write", "full"] as const;
 export type PermissionProfile = (typeof PERMISSION_PROFILES)[number];
 
+/** 에이전트 CLI가 스스로 지키게 하는 단계별 제한. 샌드박스를 대신하지 않고 그 안에서 더 좁힌다. */
+export interface StepGuard {
+  /** 막을 도구. Claude Code 권한 규칙 문법(`WebSearch`, `Bash(git commit *)`, `Read(./.env)`) */
+  deny_tools: string[];
+  /** 에이전트가 모델을 부를 수 있는 최대 횟수 */
+  max_turns?: number;
+  hooks: StepHook[];
+}
+
+export const HOOK_EVENTS = ["before_tool", "after_tool", "stop"] as const;
+
+export interface StepHook {
+  /** before_tool에서 명령이 2로 끝나면 그 도구를 막고, stop에서는 끝내지 않고 stderr를 읽고 이어 가게 한다. */
+  on: (typeof HOOK_EVENTS)[number];
+  /** 도구 이름 정규식. 없으면 모든 도구. stop에는 쓰지 않는다. */
+  tools?: string;
+  /** 에이전트와 같은 폴더·샌드박스에서 도는 셸 명령. 자세한 내용은 stdin의 JSON으로 받는다. */
+  run: string;
+}
+
+/** 단계별 제한을 실제로 지킬 수 있는 어댑터. 나머지는 등록에서 거부한다. */
+export const GUARDED_AGENTS: readonly string[] = ["claude"];
+
 export interface BuildInput {
   /** 프롬프트 원문(탭은 이미 공백 4칸으로 편 상태) */
   promptText: string;
@@ -12,6 +35,7 @@ export interface BuildInput {
   effort?: string;
   /** 바깥 샌드박스 안에서 실행 중. macOS는 샌드박스를 겹쳐 켜지 못하므로 CLI 자체 샌드박스를 쓰지 않는다. */
   externalSandbox?: boolean;
+  guard?: StepGuard;
 }
 
 export interface LaunchPlan {

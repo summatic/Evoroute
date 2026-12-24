@@ -256,7 +256,21 @@ evoroute resume m_20261206_0002   # 엔진이 멈췄던 미션을 DB 상태에�
 
 저장된 v2 정의의 `worktree`는 새 미션을 시작할 때 `clone`으로 해석하며 `type: path` 입력이 필요합니다. 2단계에서 시작한 미션을 재개할 때는 그 미션의 기존 단계별 작업 폴더를 사용합니다.
 
-`permission_profile` 기본값은 `workspace-write`입니다. one-shot에 `--cwd`를 넣으면 지정 폴더에서 실행하며, 이때 기본 `--profile`은 `read-only`입니다. `read-only`는 각 CLI의 읽기 전용 실행 모드에 연결합니다. `full`은 워크플로우에 `full_reason`이 있고 유효 작업 폴더가 `scratch` 또는 `copy`이며 `config.json`의 `allow_full: true`나 `EVOROUTE_ALLOW_FULL=1`일 때만 접수하고, attempt를 띄우기 직전에 실행기 설정으로 다시 확인합니다. Claude의 one-shot 설정 격리 인자는 유지하며, 결과 JSON에 권한 거부가 3건 이상이면 attempt를 `permission`으로 실패시킵니다(R-6, R-9).
+`permission_profile` 기본값은 `workspace-write`입니다. one-shot에 `--cwd`를 넣으면 지정 폴더에서 실행하며, 이때 기본 `--profile`은 `read-only`입니다. `read-only`는 각 CLI의 읽기 전용 실행 모드에 연결합니다. `full`은 워크플로우에 `full_reason`이 있고 유효 작업 폴더가 `scratch` 또는 `copy`이며 `config.json`의 `allow_full: true`나 `EVOROUTE_ALLOW_FULL=1`일 때만 접수하고, attempt를 띄우기 직전에 실행기 설정으로 다시 확인합니다. Claude의 one-shot 설정 격리 인자는 유지하며, 결과 JSON에 권한 거부(아래 `guard`가 막은 것 포함)가 3건 이상이면 attempt를 `permission`으로 실패시킵니다(R-6, R-9).
+
+단계의 `guard`는 권한 프로필과 샌드박스 안에서 에이전트를 더 좁힙니다. 지금은 `route.agent: claude`로 고정한 단계에서만 쓸 수 있고, 지킬 수 없는 에이전트면 등록을 거부합니다.
+
+```yaml
+guard:
+  deny_tools: ["WebSearch", "Bash(git commit*)", "Read(./.env)"]  # Claude Code 권한 규칙
+  max_turns: 40
+  hooks:
+    - {on: before_tool, tools: "Edit|Write", run: "./scripts/check-path.sh"}
+    - {on: after_tool, run: "date >> tools.log"}
+    - {on: stop, run: "npm test >&2 || exit 2"}
+```
+
+훅은 에이전트와 같은 폴더와 샌드박스에서 돌고, 무슨 일인지는 stdin의 JSON으로 받습니다. 2로 끝나면 `before_tool`은 그 도구를 막고 `stop`은 끝내지 않고 이어 가게 하며, 이때 stderr가 에이전트에게 전달됩니다. 다른 실패는 막지 않습니다. `Read(…)` 규칙은 도구가 읽는 것을 막을 뿐 다른 프로그램이 파일을 여는 것까지 막지는 못하므로, 꼭 숨겨야 하는 파일은 샌드박스에서 막아야 합니다.
 
 ### 설정 변조 검사
 

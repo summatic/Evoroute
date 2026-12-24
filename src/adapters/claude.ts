@@ -1,4 +1,4 @@
-import { type Adapter, type PermissionProfile, type QuotaScope, jsonLines } from "./types.js";
+import { type Adapter, type PermissionProfile, type QuotaScope, type StepGuard, jsonLines } from "./types.js";
 import { loadPatterns } from "./patterns.js";
 
 const patterns = loadPatterns("claude");
@@ -19,6 +19,23 @@ const PROFILE_ARGS = {
   "workspace-write": ["--permission-mode", "acceptEdits", "--disallowed-tools", "Bash(git push*)", "Bash(rm -rf*)", "WebFetch"],
   full: ["--dangerously-skip-permissions"],
 } satisfies Record<PermissionProfile, string[]>;
+
+const HOOK_NAMES = { before_tool: "PreToolUse", after_tool: "PostToolUse", stop: "Stop" } as const;
+
+/** --setting-sources ""이어도 --settings로 넘긴 값은 적용된다. */
+function guardArgs(guard: StepGuard): string[] {
+  const hooks: Record<string, unknown[]> = {};
+  for (const hook of guard.hooks) {
+    (hooks[HOOK_NAMES[hook.on]] ??= []).push({
+      ...(hook.on === "stop" ? {} : { matcher: hook.tools ?? "*" }),
+      hooks: [{ type: "command", command: hook.run }],
+    });
+  }
+  return [
+    "--settings", JSON.stringify({ permissions: { deny: guard.deny_tools }, hooks }),
+    ...(guard.max_turns ? ["--max-turns", String(guard.max_turns)] : []),
+  ];
+}
 
 /**
  * Claude Code one-shot: `claude -p --output-format stream-json --verbose`.
@@ -44,6 +61,7 @@ export const claude: Adapter = {
     argv.push(...PROFILE_ARGS[input.profile]);
     if (input.model) argv.push("--model", input.model);
     if (input.effort) argv.push("--effort", input.effort);
+    if (input.guard) argv.push(...guardArgs(input.guard));
     return { argv, promptVia: "stdin" };
   },
   parse(stdout, files) {
@@ -90,7 +108,7 @@ export const claude: Adapter = {
       hint,
       ...(hint === "limit" ? { quotaScope: rateLimitScope(rateLimit, text, files.stderr) } : {}),
       quotaResetAt,
-      errorText: repeatDenial ? `도구 권한 거부 ${denials}회` : isError ? text || files.stderr?.slice(-2000) : undefined,
+      errorText: repeatDenial ? `도구 권한 거부 ${denials}회` : result.subtype === "error_max_turns" ? "정해 둔 최대 차례 수(max_turns)에 닿아 멈췄습니다" : isError ? text || files.stderr?.slice(-2000) : undefined,
     };
   },
 };

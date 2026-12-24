@@ -66,6 +66,21 @@ describe("워크플로우 검사기", () => {
     }
   });
 
+  it("guard는 그것을 지킬 수 있는 에이전트로 고정한 단계에서만 받는다", () => {
+    const step = (route: string, guard: string) => `id: g\nversion: 1\nsteps: [{ id: a, prompt: x, route: { ${route} }, guard: ${guard} }]`;
+    const full = '{ deny_tools: ["Bash(git commit*)"], max_turns: 3, hooks: [{ on: before_tool, tools: Edit, run: "exit 2" }, { on: stop, run: "true" }] }';
+    const r = check(step("agent: claude", full));
+    assert.deepEqual(r.ok && r.def.steps[0]!.guard, {
+      deny_tools: ["Bash(git commit*)"], max_turns: 3, hooks: [{ on: "before_tool", tools: "Edit", run: "exit 2" }, { on: "stop", run: "true" }],
+    });
+    for (const route of ["agent: codex", "prefer: [claude]"]) assert.match(errorsOf(step(route, full)).join(), /guard: route\.agent/);
+    for (const [guard, where] of [
+      ["{ max_turns: 0 }", /max_turns/], ["{ deny_tools: [' '] }", /deny_tools/], ["{ deny: [] }", /모르는 필드/],
+      ["{ hooks: [{ on: later, run: a }] }", /\.on/], ["{ hooks: [{ on: stop }] }", /\.run/],
+      ["{ hooks: [{ on: stop, tools: Edit, run: a }] }", /\.tools/], ["{ hooks: [{ on: before_tool, tools: '(', run: a }] }", /정규식/],
+    ] as const) assert.match(errorsOf(step("agent: claude", guard)).join(), where);
+  });
+
   it("거부: DAG 순환은 경로를 보여 준다", () => {
     const errs = errorsOf(`
 id: loop

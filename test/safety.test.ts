@@ -141,6 +141,14 @@ test("Claude·Codex·agy는 권한 프로필별 argv를 고정한다", () => {
     [...claudeBase, "--permission-mode", "acceptEdits", "--disallowed-tools", "Bash(git push*)", "Bash(rm -rf*)", "WebFetch"],
     [...claudeBase, "--dangerously-skip-permissions"],
   ]);
+  const guard = { deny_tools: ["WebSearch"], max_turns: 5, hooks: [{ on: "before_tool", tools: "Edit", run: "a" }, { on: "before_tool", run: "b" }, { on: "stop", run: "c" }] } as const;
+  const guarded = claude.build({ ...base, profile: "read-only", guard: { ...guard, deny_tools: [...guard.deny_tools], hooks: [...guard.hooks] } }).argv;
+  const command = (run: string) => [{ type: "command", command: run }];
+  assert.deepEqual(guarded.slice(claudeBase.length + 2), ["--settings", JSON.stringify({
+    permissions: { deny: ["WebSearch"] },
+    hooks: { PreToolUse: [{ matcher: "Edit", hooks: command("a") }, { matcher: "*", hooks: command("b") }], Stop: [{ hooks: command("c") }] },
+  }), "--max-turns", "5"]);
+  assert.match(claude.parse('{"type":"result","subtype":"error_max_turns","is_error":true}', {}).errorText ?? "", /max_turns/);
   const codexBase = ["codex", "exec", "--json", "-o", "/run/last.md", "-C", "/work", "--skip-git-repo-check"];
   assert.deepEqual(build(codex), [
     [...codexBase, "-s", "read-only", "-"],
