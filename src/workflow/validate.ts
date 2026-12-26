@@ -1,6 +1,7 @@
+import path from "node:path";
 import { isDocument, parseDocument } from "yaml";
 import { KNOWN_AGENTS } from "../adapters/index.js";
-import { GUARDED_AGENTS, HOOK_EVENTS, PERMISSION_PROFILES, type PermissionProfile, type StepGuard, type StepHook } from "../adapters/types.js";
+import { GUARDED_AGENTS, HOOK_EVENTS, PERMISSION_PROFILES, type PermissionProfile, type StepGuard, type StepHook, type StepMcp } from "../adapters/types.js";
 import { formatCandidateSpec, tryParseCandidateSpec } from "../config.js";
 import { DEFAULT_LIMITS, LIMIT_KEYS, type Limits } from "../limits.js";
 import { type Expr, parseExpr } from "./expr.js";
@@ -44,7 +45,11 @@ const STEP_KEYS = [
   // output 스키마 강제는 후속 단계에서 한다.
   "output", "workspace", "guard",
 ];
-const GUARD_KEYS = ["deny_tools", "max_turns", "hooks"];
+const GUARD_KEYS = ["deny_tools", "max_turns", "hooks", "mcp"];
+const MCP_KEYS = ["config", "servers"];
+const MCP_SERVER_KEYS = ["name", "tools"];
+/** Claude Code가 도구 이름(`mcp__<서버>__<도구>`)에서 다른 글자로 바꾸지 않는 글자 */
+const MCP_NAME = /^[A-Za-z0-9_-]+$/;
 const HOOK_KEYS = ["on", "tools", "run"];
 const MAX_HOOKS = 20;
 const ROUTE_KEYS = ["agent", "model", "effort", "prefer", "capability", "tier"];
@@ -200,7 +205,28 @@ class Checker {
       }
       if (on) hooks.push({ on, run, ...(tools ? { tools } : {}) });
     });
-    return { deny_tools: deny, hooks, ...(turns ? { max_turns: turns } : {}) };
+    const mcp = this.mcp(`${where}.mcp`, o.mcp);
+    return { deny_tools: deny, hooks, ...(turns ? { max_turns: turns } : {}), ...(mcp ? { mcp } : {}) };
+  }
+
+  private mcp(where: string, v: unknown): StepMcp | undefined {
+    const o = this.obj(where, v);
+    if (!o) return undefined;
+    this.keys(where, o, MCP_KEYS);
+    const config = this.str(`${where}.config`, o.config) ?? "";
+    if (!path.isAbsolute(config) || config.includes("\u0000")) this.err(`${where}.config`, "절대 경로가 필요합니다");
+    if (!Array.isArray(o.servers) || !o.servers.length) this.err(`${where}.servers`, "서버가 하나 이상 필요합니다");
+    const servers = (Array.isArray(o.servers) ? o.servers : []).map((s: unknown, i) => {
+      const at = `${where}.servers[${i}]`;
+      const so = isObj(s) ? s : {};
+      this.keys(at, so, MCP_SERVER_KEYS);
+      const name = this.str(`${at}.name`, so.name) ?? "";
+      const tools = this.strList(`${at}.tools`, so.tools);
+      if (!MCP_NAME.test(name)) this.err(`${at}.name`, "영문, 숫자, _, -로 된 이름이 필요합니다");
+      if (tools.some((tool) => !MCP_NAME.test(tool))) this.err(`${at}.tools`, "영문, 숫자, _, -로 된 이름이 필요합니다");
+      return { name, tools };
+    });
+    return { config, servers };
   }
 
   retry(where: string, v: unknown): Partial<RetrySpec> {
