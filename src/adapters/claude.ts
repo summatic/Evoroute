@@ -31,8 +31,15 @@ function guardArgs(guard: StepGuard): string[] {
       hooks: [{ type: "command", command: hook.run }],
     });
   }
+  const { mcp } = guard;
+  const allow = mcp?.servers.flatMap(({ name, tools }) => tools.length ? tools.map((tool) => `mcp__${name}__${tool}`) : [`mcp__${name}`]);
   return [
-    "--settings", JSON.stringify({ permissions: { deny: guard.deny_tools }, hooks }),
+    "--settings", JSON.stringify({
+      permissions: { ...(allow ? { allow } : {}), deny: guard.deny_tools },
+      hooks,
+      ...(mcp ? { allowedMcpServers: mcp.servers.map(({ name }) => ({ serverName: name })) } : {}),
+    }),
+    ...(mcp ? ["--mcp-config", mcp.config] : []),
     ...(guard.max_turns ? ["--max-turns", String(guard.max_turns)] : []),
   ];
 }

@@ -148,6 +148,12 @@ test("Claude·Codex·agy는 권한 프로필별 argv를 고정한다", () => {
     permissions: { deny: ["WebSearch"] },
     hooks: { PreToolUse: [{ matcher: "Edit", hooks: command("a") }, { matcher: "*", hooks: command("b") }], Stop: [{ hooks: command("c") }] },
   }), "--max-turns", "5"]);
+  const mcp = { config: "/m.json", servers: [{ name: "notes", tools: ["look"] }, { name: "web", tools: [] }] };
+  assert.deepEqual(claude.build({ ...base, profile: "read-only", guard: { deny_tools: [], hooks: [], mcp } }).argv.slice(claudeBase.length + 2), ["--settings", JSON.stringify({
+    permissions: { allow: ["mcp__notes__look", "mcp__web"], deny: [] },
+    hooks: {},
+    allowedMcpServers: [{ serverName: "notes" }, { serverName: "web" }],
+  }), "--mcp-config", "/m.json"]);
   assert.match(claude.parse('{"type":"result","subtype":"error_max_turns","is_error":true}', {}).errorText ?? "", /max_turns/);
   const codexBase = ["codex", "exec", "--json", "-o", "/run/last.md", "-C", "/work", "--skip-git-repo-check"];
   assert.deepEqual(build(codex), [

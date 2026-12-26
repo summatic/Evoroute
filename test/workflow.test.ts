@@ -78,7 +78,11 @@ describe("워크플로우 검사기", () => {
       ["{ max_turns: 0 }", /max_turns/], ["{ deny_tools: [' '] }", /deny_tools/], ["{ deny: [] }", /모르는 필드/],
       ["{ hooks: [{ on: later, run: a }] }", /\.on/], ["{ hooks: [{ on: stop }] }", /\.run/],
       ["{ hooks: [{ on: stop, tools: Edit, run: a }] }", /\.tools/], ["{ hooks: [{ on: before_tool, tools: '(', run: a }] }", /정규식/],
+      ["{ mcp: { config: a.json, servers: [{ name: n }] } }", /mcp\.config/], ["{ mcp: { config: /a.json } }", /mcp\.servers/],
+      ["{ mcp: { config: /a.json, servers: [{ name: 'a b' }] } }", /\.name/], ["{ mcp: { config: /a.json, servers: [{ name: n, tools: ['*'] }] } }", /\.tools/],
     ] as const) assert.match(errorsOf(step("agent: claude", guard)).join(), where);
+    const mcp = check(step("agent: claude", "{ mcp: { config: /a.json, servers: [{ name: notes, tools: [look] }, { name: web }] } }"));
+    assert.deepEqual(mcp.ok && mcp.def.steps[0]!.guard?.mcp, { config: "/a.json", servers: [{ name: "notes", tools: ["look"] }, { name: "web", tools: [] }] });
   });
 
   it("거부: DAG 순환은 경로를 보여 준다", () => {

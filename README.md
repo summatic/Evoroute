@@ -268,7 +268,14 @@ guard:
     - {on: before_tool, tools: "Edit|Write", run: "./scripts/check-path.sh"}
     - {on: after_tool, run: "date >> tools.log"}
     - {on: stop, run: "npm test >&2 || exit 2"}
+  mcp:
+    config: /Users/me/.claude.json  # mcpServers가 든 파일의 절대 경로
+    servers:
+      - {name: notes, tools: [search, read]}
+      - {name: calendar}  # tools가 없으면 모든 도구
 ```
+
+`mcp`가 없으면 MCP 서버를 켜지 않습니다. 있으면 적은 서버만 켜고 적은 도구만 허용합니다. `read-only` 단계에서는 그 가운데 서버가 읽기 전용이라고 밝힌 도구만 쓸 수 있습니다. 설정 파일의 내용은 정의나 DB에 남지 않고, 파일이 없으면 attempt가 실패합니다. MCP 도구는 밖에 글을 올리거나 지울 수도 있으므로 필요한 것만 적습니다.
 
 훅은 에이전트와 같은 폴더와 샌드박스에서 돌고, 무슨 일인지는 stdin의 JSON으로 받습니다. 2로 끝나면 `before_tool`은 그 도구를 막고 `stop`은 끝내지 않고 이어 가게 하며, 이때 stderr가 에이전트에게 전달됩니다. 다른 실패는 막지 않습니다. `Read(…)` 규칙은 도구가 읽는 것을 막을 뿐 다른 프로그램이 파일을 여는 것까지 막지는 못하므로, 꼭 숨겨야 하는 파일은 샌드박스에서 막아야 합니다.
 

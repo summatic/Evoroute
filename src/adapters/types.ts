@@ -9,6 +9,15 @@ export interface StepGuard {
   /** 에이전트가 모델을 부를 수 있는 최대 횟수 */
   max_turns?: number;
   hooks: StepHook[];
+  mcp?: StepMcp;
+}
+
+/** 단계에서 쓸 MCP 서버. 여기 없는 서버는 켜지 않는다. */
+export interface StepMcp {
+  /** `mcpServers`가 든 JSON 파일의 절대 경로. 토큰이 들어 있을 수 있어 내용은 정의나 DB에 남기지 않는다. */
+  config: string;
+  /** tools가 비어 있으면 그 서버의 모든 도구를 허용한다. */
+  servers: { name: string; tools: string[] }[];
 }
 
 export const HOOK_EVENTS = ["before_tool", "after_tool", "stop"] as const;
